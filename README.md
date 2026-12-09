@@ -1,5 +1,8 @@
 # PS4 Trophy Pkg Studio
 
+### This is a fork of [PS4 Trophy Pkg Studio](https://github.com/xxxMKPxxx/ps4-trophy-pkg-studio) with its source code translated to English.
+
+
 A Windows graphical tool for creating PS4 game PKGs with a trophy unlocker. Unlocking is
 performed through the system trophy manager (`sceNpTrophyUnlockTrophy`), with real timestamps
 and completion percentages. It supports unlock-order files (to control pacing by seconds),
