@@ -6,13 +6,13 @@ using System.IO.Compression;
 namespace PkgStudio
 {
     /// <summary>
-    /// orbis-pub-cmd 的运行环境。
+    /// Runtime environment for orbis-pub-cmd.
     ///
-    /// 这个工具需要同目录（或 ext\ 子目录）下的 sc.exe，否则报
-    /// "The version of sc.exe is invalid or missing."。sc.exe 打包在模板的
-    /// ext.zip 里，而且社区反馈是"相关文件必须放在 ext 文件夹"下，
-    /// 所以这里按原样解压 ext.zip（保留内部结构），并在两个位置都放一份
-    /// orbis-pub-cmd.exe，运行时先试根目录、失败再试 ext\。
+    /// This tool requires sc.exe in the same directory (or ext\), otherwise it reports
+    /// "The version of sc.exe is invalid or missing." sc.exe is included in the template's
+    /// ext.zip, and community reports say related files must be in the ext folder.
+    /// Therefore, ext.zip is extracted as-is (preserving its internal structure), and
+    /// orbis-pub-cmd.exe is placed in both locations; runtime tries the root first, then ext\.
     /// </summary>
     internal static class Orbis
     {
@@ -25,7 +25,7 @@ namespace PkgStudio
             if (!File.Exists(src))
                 src = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "orbis-pub-cmd.exe");
             if (!File.Exists(src))
-                throw new Exception("找不到 orbis-pub-cmd.exe（模板目录和 exe 目录都没有）");
+                throw new Exception("orbis-pub-cmd.exe not found (neither the template directory nor the exe directory contains it)");
 
             string exe = Path.Combine(tools, "orbis-pub-cmd.exe");
             if (!File.Exists(exe) || File.GetLastWriteTimeUtc(src) > File.GetLastWriteTimeUtc(exe))
@@ -45,21 +45,21 @@ namespace PkgStudio
                     {
                         ZipFile.ExtractToDirectory(ext, tools);
                         File.WriteAllText(marker, DateTime.Now.ToString("s"));
-                        Log.Write("已解压 ext.zip 到 " + tools
-                            + "（ext 子目录=" + Directory.Exists(extDir) + "）");
+                        Log.Write("Extracted ext.zip to " + tools
+                            + " (ext subdirectory=" + Directory.Exists(extDir) + ")");
                     }
                     catch (Exception ex)
                     {
-                        Log.Write("解压 ext.zip 失败: " + ex.Message);
+                        Log.Write("Failed to extract ext.zip: " + ex.Message);
                     }
                 }
                 else
                 {
-                    Log.Write("警告：模板里没有 ext.zip，sc.exe 可能缺失");
+                    Log.Write("Warning: ext.zip is missing from the template; sc.exe may be unavailable");
                 }
             }
 
-            // 两个位置各放一份，运行时会自动挑能用的那个
+            // Place a copy in each location; runtime automatically chooses the working one.
             if (Directory.Exists(extDir))
             {
                 string altExe = Path.Combine(extDir, "orbis-pub-cmd.exe");
@@ -76,16 +76,16 @@ namespace PkgStudio
         {
             string result = RunRaw(exe, args, workDir);
 
-            // 典型症状：sc.exe 找不到。换到 ext\ 目录再试一次
+            // Typical symptom: sc.exe not found. Try the ext\ directory instead.
             if (result.IndexOf("sc.exe", StringComparison.OrdinalIgnoreCase) >= 0)
             {
                 string alt = Path.Combine(workDir, "ext");
                 string altExe = Path.Combine(alt, "orbis-pub-cmd.exe");
                 if (Directory.Exists(alt) && File.Exists(altExe))
                 {
-                    Log.Write("首次运行报 sc.exe 问题，改用 ext\\ 目录重试");
+                    Log.Write("First run reported an sc.exe issue; retrying from ext\\");
                     string second = RunRaw(altExe, args, alt);
-                    Log.Write("重试结果: " + (string.IsNullOrEmpty(second) ? "(空)" : second.Trim()));
+                    Log.Write("Retry result: " + (string.IsNullOrEmpty(second) ? "(empty)" : second.Trim()));
                     return second;
                 }
             }
@@ -96,7 +96,7 @@ namespace PkgStudio
         private static string RunRaw(string exe, string args, string workDir)
         {
             if (!File.Exists(exe))
-                throw new Exception("找不到 orbis-pub-cmd.exe: " + exe);
+                throw new Exception("orbis-pub-cmd.exe not found: " + exe);
 
             ProcessStartInfo psi = new ProcessStartInfo(exe, args);
             psi.UseShellExecute = false;

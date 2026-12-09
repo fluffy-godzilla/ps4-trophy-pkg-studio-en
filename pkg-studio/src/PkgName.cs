@@ -4,14 +4,14 @@ using System.IO;
 namespace PkgStudio
 {
     /// <summary>
-    /// 从 pkg 文件名里直接抠出 Content ID / Title ID。
+    /// Extracts the Content ID / Title ID directly from the pkg filename.
     ///
-    /// 官方命名格式：
+    /// Official naming format:
     ///   HP0700-CUSA04986_00-PS4TOBERSERIA001-A0100-V0100.pkg
-    ///   服务ID - TitleID_00 - 内容名 - 应用版本 - 内容版本
+    ///   Service ID - TitleID_00 - Content name - Application version - Content version
     ///
-    /// 这样添加时不用碰文件内容，立刻就能出示 Title ID 和版本，
-    /// 真正的解包放到后台做。
+    /// This avoids reading the file contents when adding it, so the Title ID and version are
+    /// available immediately; actual extraction runs in the background.
     /// </summary>
     internal static class PkgName
     {
@@ -56,7 +56,7 @@ namespace PkgStudio
             return Dotted(p[4]);
         }
 
-        /// <summary>内容名，作为解包完成前的临时标题</summary>
+        /// <summary>Content name, used as the temporary title until extraction completes</summary>
         public static string Label(string filePath)
         {
             string[] p = Split(filePath);

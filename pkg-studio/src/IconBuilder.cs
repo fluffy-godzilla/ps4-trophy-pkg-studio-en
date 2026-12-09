@@ -7,21 +7,22 @@ using System.IO;
 namespace PkgStudio
 {
     /// <summary>
-    /// 生成解锁器 PKG 的 icon0.png：游戏自己的封面作底图，中间叠一个奖杯图标。
+    /// Generates icon0.png for the unlocker PKG: the game's cover is the background, with a trophy icon overlaid in the center.
     ///
-    /// 输出固定 512x512、不带 alpha 的 PNG —— PS4 的 icon0.png 就是这个规格，
-    /// 模板里那份也是 512x512 全不透明。gp4 里已有 sce_sys/icon0.png 条目，
-    /// 所以只要覆盖 CONTENTS 下的文件，不用改工程文件。
+    /// Outputs a fixed 512x512 PNG without alpha — this is the required format for PS4 icon0.png;
+    /// the template's icon is also 512x512 and fully opaque. The gp4 already has a sce_sys/icon0.png
+    /// entry, so only the file under CONTENTS needs to be replaced; the project file is unchanged.
     /// </summary>
     internal static class IconBuilder
     {
         private const int SizePx = 512;
 
         /// <summary>
-        /// gameIcon = 游戏的 icon0.png（本地 PKG 或 FTP 取来的），可以为空；
-        /// trophy = 透明背景的奖杯图标（template/icon1.png），为空则不改图标；
-        /// templateIcon = 模板解出来的 icon0.png，作为没有游戏封面时的兜底底图。
-        /// 返回 PNG 字节；没有任何底图/奖杯素材时返回 null，让调用方保留模板原样。
+        /// gameIcon = the game's icon0.png (from a local PKG or FTP), may be null;
+        /// trophy = transparent trophy icon (template/icon1.png), if null the icon is unchanged;
+        /// templateIcon = icon0.png extracted from the template, used as a fallback background
+        /// when no game cover is available.
+        /// Returns PNG bytes; returns null if no background or trophy assets are available, so the caller keeps the template unchanged.
         /// </summary>
         public static byte[] Compose(byte[] gameIcon, byte[] trophy, string templateIcon)
         {
@@ -55,20 +56,20 @@ namespace PkgStudio
                     g.PixelOffsetMode = PixelOffsetMode.HighQuality;
                     g.CompositingQuality = CompositingQuality.HighQuality;
 
-                    // 1. 底图等比放大并居中裁剪，铺满 512x512
+                    // 1. Scale the background proportionally, center-crop, and fill 512x512.
                     float k = Math.Max((float)SizePx / baseImg.Width, (float)SizePx / baseImg.Height);
                     float dw = baseImg.Width * k, dh = baseImg.Height * k;
                     g.DrawImage(baseImg,
                         new RectangleF((SizePx - dw) / 2f, (SizePx - dh) / 2f, dw, dh));
 
-                    // 2. 奖杯压在中间偏上，高度约占 64%（参考示意图的比例）
+                    // 2. Overlay the trophy slightly above center, at about 64% of the image height (matching the reference).
                     float cupH = SizePx * 0.64f;
                     float cupK = cupH / cup.Height;
                     float cupW = cup.Width * cupK;
                     float cupX = (SizePx - cupW) / 2f;
                     float cupY = SizePx * 0.03f;
 
-                    // 纯叠加：参考示意图里奖杯直接压在封面上，不加底色圆盘
+                    // Simple overlay: the reference shows the trophy directly on the cover, without a background disc.
                     g.DrawImage(cup, new RectangleF(cupX, cupY, cupW, cupH));
 
                     using (MemoryStream ms = new MemoryStream())
@@ -80,17 +81,17 @@ namespace PkgStudio
             }
             catch (Exception ex)
             {
-                Log.Write("图标合成失败（保留模板图标）：" + ex.Message);
+                Log.Write("Icon composition failed (keeping template icon): " + ex.Message);
                 return null;
             }
             finally
             {
-                // 仅用于日志：让调用方知道底图来自哪里
-                Log.Write("图标底图: " + (fromGame ? "游戏 icon0.png" : "模板 icon0.png"));
+                // For logging only: tell the caller where the background came from.
+                Log.Write("Icon background: " + (fromGame ? "game icon0.png" : "template icon0.png"));
             }
         }
 
-        /// <summary>从字节数组加载成独立 Bitmap（脱离 MemoryStream 的生命周期）。</summary>
+        /// <summary>Loads a byte array into a standalone Bitmap (independent of the MemoryStream lifetime).</summary>
         private static Bitmap LoadBitmap(byte[] data)
         {
             if (data == null || data.Length == 0)

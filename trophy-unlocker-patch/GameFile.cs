@@ -1,11 +1,11 @@
-// GameFile.cs — 在一个文件夹里找出打包需要的四个文件
+// GameFile.cs — Finds the four files required for packaging in a folder.
 //
-// 手动添加游戏时，用户给的目录结构五花八门：
-//   - 直接是四个文件
-//   - 解包后的 sce_sys/ 结构
-//   - 带 Image0/ 外层
-//   - 奖杯文件在 sce_sys/trophy/ 下
-// 这里按常见位置依次找，最后再递归兜底。
+// When adding a game manually, the supplied directory structure can vary:
+//   - The four files directly
+//   - An extracted sce_sys/ structure
+//   - An outer Image0/ directory
+//   - Trophy files under sce_sys/trophy/
+// Search common locations in order, then fall back to recursive search.
 using System;
 using System.IO;
 
@@ -40,7 +40,7 @@ internal static class GameFile
         }
         catch
         {
-            // 无权限或路径过长，忽略
+            // Ignore inaccessible paths or paths that are too long.
         }
         return null;
     }

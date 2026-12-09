@@ -9,28 +9,28 @@ namespace PkgStudio
     internal static class PkgBuilder
     {
         /// <summary>
-        /// 用模板里那套 Unlocker 外壳，把目标游戏的四个文件塞进去，打包成 pkg。
-        /// 返回生成的 pkg 路径。
+        /// Uses the Unlocker shell from the template, adds the target game's four files, and
+        /// packages them into a pkg. Returns the generated pkg path.
         /// 
-        /// 注意 eboot.bin 必须是 template 目录里那份 SCE ELF（create-fself 的 -out 产物），
-        /// 普通 ELF / 手工改 e_type 的假 SCE ELF 装进主机都会报
-        /// CE-30045-2 或 CE-41839-5（Cannot start the application）。
+        /// Note: eboot.bin must be the SCE ELF in the template directory (the output of
+        /// create-fself -out). Installing a regular ELF or a fake SCE ELF with a manually
+        /// changed e_type causes CE-30045-2 or CE-41839-5 ("Cannot start the application").
         /// </summary>
         public static string Build(GameItem it, string templateDir, string outDir, string workRoot,
                                    Action<string> log)
         {
             if (!it.Usable)
-                throw new Exception("类型为「" + it.KindText + "」，不能做奖杯包");
+                throw new Exception("Type \"" + it.KindText + "\" cannot be used to create a trophy package");
             if (!it.FilesLoaded)
-                throw new Exception("缺少 nptitle.dat 或 npbind.dat");
+                throw new Exception("nptitle.dat or npbind.dat is missing");
 
             string zip = Path.Combine(templateDir, "CONTENTS.zip");
             if (!File.Exists(zip))
-                throw new Exception("模板缺失: " + zip);
+                throw new Exception("Template is missing: " + zip);
 
             string gp4Src = FindGp4(templateDir);
             if (gp4Src == null)
-                throw new Exception("模板目录里找不到 .gp4 工程文件");
+                throw new Exception("No .gp4 project file found in the template directory");
 
             string orbis = Orbis.EnsureTool(templateDir, workRoot);
             string tools = Path.GetDirectoryName(orbis);
@@ -40,7 +40,7 @@ namespace PkgStudio
 
             try
             {
-                log("解模板…");
+                log("Extracting template...");
                 string tpl = Path.Combine(work, "tpl");
                 ZipFile.ExtractToDirectory(zip, tpl);
 
@@ -48,7 +48,7 @@ namespace PkgStudio
                 string target = Path.Combine(work, "CONTENTS");
                 if (contents == null)
                 {
-                    // zip 根目录本身就是 CONTENTS
+                    // The zip root itself is CONTENTS.
                     Directory.Move(tpl, target);
                 }
                 else if (!string.Equals(contents, target, StringComparison.OrdinalIgnoreCase))
@@ -56,79 +56,88 @@ namespace PkgStudio
                     Directory.Move(contents, target);
                 }
 
-                // 1. param.sfo：以模板自带的（Sony 已验证可打包的）SFO 作基底。
+                // 1. param.sfo: use the SFO included with the template (verified by Sony as packageable) as the base.
                 //
-                // 游戏 appmeta 里那份 param.sfo 是「当前安装版本」的：装过补丁的游戏
-                // 会是 CATEGORY=gp / APP_VER=01.xx / TARGET_APP_VER / PUBTOOLINFO…
-                // img_create 按 gp4 的 app_type="full" 校验，会直接报
+                // The param.sfo in game appmeta is for the "currently installed version": patched
+                // games have CATEGORY=gp / APP_VER=01.xx / TARGET_APP_VER / PUBTOOLINFO...
+                // img_create validates against the gp4 app_type="full" and reports an error.
                 //   "Format of the param file is not valid. (sce_sys/param.sfo,
                 //    unexpected Application Version (APP_VER))"
-                // 模板 SFO 只有 20 个字段，APP_VER=01.00 / VERSION=01.00 / CATEGORY=gd，
-                // 天然合法；CONTENT_ID 也是 EP 开头的本体格式，顺带避开 HP9000 补丁前缀。
-                // 只做等长替换 + 写数据区，不重建 SFO 结构（整体重写曾导致 CE-34629）。
+                // The template SFO has only 20 fields, with APP_VER=01.00 / VERSION=01.00 /
+                // CATEGORY=gd, so it is valid as-is. CONTENT_ID also uses the EP-prefixed base-game
+                // format, avoiding the HP9000 patch prefix.
+                // Only equal-length replacements and data-area writes are made; the SFO structure
+                // is not rebuilt (a full rewrite previously caused CE-34629).
                 string tplSfoPath = Path.Combine(target, "sce_sys", "param.sfo");
                 if (!File.Exists(tplSfoPath))
-                    throw new Exception("模板里缺 sce_sys/param.sfo，无法生成合法元数据");
+                    throw new Exception("Template is missing sce_sys/param.sfo; cannot generate valid metadata");
                 byte[] sfo = File.ReadAllBytes(tplSfoPath);
 
                 string oldId = it.TitleId;
                 if (string.IsNullOrEmpty(oldId) || oldId.Length != 9)
-                    throw new Exception("原 TITLE_ID 不是 9 字符: " + oldId);
+                    throw new Exception("Original TITLE_ID is not 9 characters: " + oldId);
 
                 string newId = NewTitleId(oldId);
                 string tplId = Sfo.Get(sfo, "TITLE_ID");
                 if (string.IsNullOrEmpty(tplId) || tplId.Length != 9)
-                    throw new Exception("模板 param.sfo 的 TITLE_ID 异常: " + tplId);
+                    throw new Exception("Unexpected TITLE_ID in template param.sfo: " + tplId);
 
                 Sfo.ReplaceInPlace(sfo, "TITLE_ID", tplId, newId);
                 Sfo.ReplaceInPlace(sfo, "CONTENT_ID", tplId, newId);
                 string newContentId = Sfo.Get(sfo, "CONTENT_ID");
-                Log.Write("param.sfo 用模板基底: TITLE_ID " + oldId + " -> " + newId
+                Log.Write("param.sfo uses template base: TITLE_ID " + oldId + " -> " + newId
                     + " / CONTENT_ID: " + newContentId);
                 log("TITLE_ID: " + oldId + " -> " + newId);
                 log("CONTENT_ID: " + newContentId);
 
-                // 显示名：从游戏 SFO 取原名，写进模板 TITLE（max 128，够用）。
-                // 模板只有 TITLE 一个标题字段，直接带「奖杯：」前缀写入即可。
+                // Display name: get the original name from the game SFO and write it to the
+                // template TITLE (max 128, which is sufficient). The template has only one TITLE
+                // field, so write it with the "Trophy: " prefix.
                 string gameTitle = null;
                 try { gameTitle = Sfo.Get(it.Param, "TITLE"); } catch { }
                 if (string.IsNullOrEmpty(gameTitle)) gameTitle = it.Title;
-                Sfo.SetString(sfo, "TITLE", "奖杯：" + gameTitle);
+                Sfo.SetString(sfo, "TITLE", "Trophy: " + gameTitle);
                 string displayName = Sfo.Get(sfo, "TITLE");
-                Log.Write("显示名称: " + displayName + "（模板 SFO 基底）");
-                log("显示名称: " + displayName);
+                Log.Write("Display name: " + displayName + " (template SFO base)");
+                log("Display name: " + displayName);
 
                 string sceSys = Path.Combine(target, "sce_sys");
                 Directory.CreateDirectory(sceSys);
                 File.WriteAllBytes(Path.Combine(sceSys, "param.sfo"), sfo);
 
-                // 2. nptitle.dat：NP Title ID 必须和 param.sfo 的 TITLE_ID 一致，
-                //    否则 img_create 直接拒绝打包：
+                // 2. nptitle.dat: NP Title ID must match TITLE_ID in param.sfo,
+                //    otherwise img_create rejects packaging:
                 //    "Format of the NP Title file is not valid. (nptitle.dat, NP Title ID mismatch)"
-                //    所以这里跟着改成新 ID（"TITLEID_00" → "XDPXxxxxx_00"）。
+                //    Therefore, update it here to the new ID ("TITLEID_00" → "XDPXxxxxx_00").
                 byte[] npt = Sfo.ReplaceBytes(it.Nptitle,
                     Encoding.UTF8.GetBytes(oldId + "_00"),
                     Encoding.UTF8.GetBytes(newId + "_00"));
                 File.WriteAllBytes(Path.Combine(sceSys, "nptitle.dat"), npt);
                 File.WriteAllBytes(Path.Combine(sceSys, "npbind.dat"), it.Npbind);
 
-                // 3. trophy00.trp：按「DLC 奖杯组数」决定要不要打进包。
-                //    组数 = TRP 条目表里 GRxxx.PNG 图标的数量（已用主机上 5 个真实游戏验证，
-                //    和奖杯数据库 group_num 完全一致；注意 TROP_XX.ESFM 文件数≠组数，不能用它判断）。
+                // 3. trophy00.trp: whether to include it depends on the number of DLC trophy groups.
+                //    Group count = number of GRxxx.PNG icons in the TRP entry table (verified against
+                //    five real console games and matching the trophy database group_num exactly;
+                //    note that the number of TROP_XX.ESFM files is not the group count).
                 //
-                //    单组游戏（GR=0，无 DLC 奖杯）：打包 TRP，已长期验证正常。
-                //    多组游戏（GR>0，带 DLC 奖杯，如情热传说 GR=1、DRIVECLUB GR=21）：
-                //      自动【不】打包 TRP。主机上的奖杯定义以游戏/DLC 更新出来的为准，
-                //      解锁器靠 npbind 的 NPCOMMID 注册到已存在的奖杯集即可。
-                //      前提：这台主机上该游戏启动过、奖杯集已生成；没启动过会注册失败，
-                //      先进一次游戏再装解锁包。
-                //      背景：多组游戏带 TRP 出包曾有翻车记录（情热传说事件）——奖杯集注册
-                //      中途失败会在主机 trophy_local.db 里留下「空记录」（title 行在、明细行
-                //      全空），导致全主机任何奖杯操作都弹 NP-32339-0，且无法自愈。
+                //    Single-group games (GR=0, no DLC trophies): include the TRP; this has been
+                //    extensively verified as working.
+                //    Multi-group games (GR>0, with DLC trophies, e.g. Tales of Zestiria GR=1 or
+                //    DRIVECLUB GR=21): automatically omit the TRP. Trophy definitions on the
+                //    console, updated by the game/DLC, are authoritative; the unlocker can register
+                //    with existing trophy sets using NPCOMMID from npbind.
+                //      Prerequisite: the game must have been launched on this console and its trophy
+                //      sets created; otherwise registration fails. Launch the game once before
+                //      installing the unlocker package.
+                //      Background: including a TRP for a multi-group game has caused failures
+                //      (the Tales of Zestiria incident). If trophy-set registration fails midway,
+                //      it leaves an "empty record" in the console's trophy_local.db (the title row
+                //      exists but all detail rows are empty), causing NP-32339-0 for all trophy
+                //      operations on the console, with no automatic recovery.
                 //
-                //    手动开关（template 下放空文件）：
-                //      no-trophy-trp    无论如何都不打包 TRP
-                //      force-trophy-trp 强制打包 TRP（对照实验用，危险）
+                //    Manual switches (place an empty file in template):
+                //      no-trophy-trp     Never package a TRP.
+                //      force-trophy-trp  Force TRP packaging (for comparison testing; dangerous).
                 int grps = CountTrophyGroupIcons(it.Trophy);
                 int npCommIds = CountNpCommIds(it.Npbind);
                 bool markerNoTrp = File.Exists(Path.Combine(templateDir, "no-trophy-trp"));
@@ -136,86 +145,88 @@ namespace PkgStudio
                 bool skipTrp;
                 if (it.Trophy == null)
                 {
-                    // 包里根本没有 trophyNN.trp（如 PROTOTYPE BIOHAZARD 只有 01/02、
-                    // 或整包没带 TRP）。没有 TRP 可写时只能走 no-trophy-trp，
-                    // 靠主机 /user/trophy/conf/ 里已有的定义注册奖杯集。
+                    // No trophyNN.trp exists in the package (e.g. PROTOTYPE BIOHAZARD only has
+                    // 01/02, or the package has no TRP). With no TRP to write, use no-trophy-trp
+                    // and register trophy sets from existing definitions in /user/trophy/conf/.
                     skipTrp = true;
-                    log("包内没有 trophyNN.trp → 不打包 trophy00.trp，靠主机已有奖杯定义");
-                    Log.Write("包内没有 trophyNN.trp，自动 no-trophy-trp（需该游戏在本机启动过一次）");
+                    log("No trophyNN.trp in package → omitting trophy00.trp; using existing console definitions");
+                    Log.Write("No trophyNN.trp in package; automatically using no-trophy-trp (game must have been launched on this console once)");
                 }
                 else if (markerNoTrp)
                 {
                     skipTrp = true;
-                    log("no-trophy-trp 标记：不打包 trophy00.trp");
-                    Log.Write("no-trophy-trp: 手动标记生效，不打包 TRP");
+                    log("no-trophy-trp marker: omitting trophy00.trp");
+                    Log.Write("no-trophy-trp: manual marker active; omitting TRP");
                 }
                 else if (npCommIds > 1 && !markerForceTrp)
                 {
-                    // 合集类游戏：npbind 里挂多个 NPCOMMID，但主机上只有一个 TROPHY.TRP
-                    // （FtpSource 取的是第一个 commid 的）。包内 TRP 只覆盖第一个奖杯集，
-                    // 其余 commid 没有定义，系统启动/加载奖杯数据时会出问题 ——
-                    // 实测 CUSA06133（火影三部曲）这样出包后应用根本起不到 main。
-                    // 与已验证可用的 CUSA01399 保持一致：干脆不打包 TRP，
-                    // 全部走主机 /user/trophy/conf/ 里已有的定义（每个 commid 各一份）。
+                    // Collection games have multiple NPCOMMIDs in npbind but only one TROPHY.TRP
+                    // on the console (FtpSource gets it from the first commid). A package TRP
+                    // covers only the first trophy set, leaving the other commids undefined and
+                    // causing system startup/trophy loading problems. Testing showed that for
+                    // CUSA06133 (Naruto trilogy), the app never reached main after packaging this way.
+                    // Match the verified working CUSA01399: omit the TRP and use the existing
+                    // definitions on the console in /user/trophy/conf/ (one for each commid).
                     skipTrp = true;
-                    log("npbind 有 " + npCommIds + " 个 NPCOMMID（合集）→ 自动不打包 trophy00.trp");
-                    log("包内 TRP 只覆盖第一个奖杯集，其余靠主机已有定义；包内可按 □ 切换");
-                    Log.Write("多 commid: npbind=" + npCommIds + " 个，自动 no-trophy-trp"
-                        + "（与 CUSA01399 一致，避免 TRP 只覆盖第一个 commid 导致启动异常）");
+                    log("npbind has " + npCommIds + " NPCOMMIDs (collection) → automatically omitting trophy00.trp");
+                    log("Package TRP covers only the first trophy set; others use existing console definitions. Press □ to switch sets.");
+                    Log.Write("Multiple commids: npbind=" + npCommIds + "; automatically using no-trophy-trp"
+                        + " (same as CUSA01399, avoids startup failures caused by a TRP covering only the first commid)");
                 }
                 else if (grps > 0 && !markerForceTrp)
                 {
                     skipTrp = true;
-                    log("检测到 " + grps + " 个 DLC 奖杯组（多组奖杯集）→ 自动不打包 trophy00.trp");
-                    log("解锁器将注册到主机上已有的奖杯集（需该游戏在本机启动过一次）");
-                    Log.Write("多组保护：TRP 含 " + grps + " 个 DLC 奖杯组（GRxxx.PNG），自动 no-trophy-trp。"
-                        + "多组游戏带 TRP 出包可能导致主机奖杯库出现空记录（NP-32339-0 全局报错，情热传说事件）。"
-                        + "如需强制打包，template 放 force-trophy-trp 标记。");
+                    log("Detected " + grps + " DLC trophy groups (multiple trophy sets) → automatically omitting trophy00.trp");
+                    log("The unlocker will register with existing trophy sets on the console (the game must have been launched on this console once)");
+                    Log.Write("Multi-group protection: TRP contains " + grps + " DLC trophy groups (GRxxx.PNG); automatically using no-trophy-trp. "
+                        + "Including a TRP for a multi-group game may create an empty trophy database record (NP-32339-0 global error; Tales of Zestiria incident). "
+                        + "To force packaging, place the force-trophy-trp marker in template.");
                 }
                 else
                 {
                     skipTrp = false;
                     if (markerForceTrp && grps > 0)
                     {
-                        log("警告：force-trophy-trp 强制打包 TRP（" + grps + " 个 DLC 组，有风险）");
-                        Log.Write("警告：force-trophy-trp 标记生效，强制打包多组 TRP（" + grps + " 组）");
+                        log("Warning: force-trophy-trp forces TRP packaging (" + grps + " DLC groups; risky)");
+                        Log.Write("Warning: force-trophy-trp marker active; forcing packaging of multi-group TRP (" + grps + " groups)");
                     }
                     else if (grps < 0)
                     {
-                        log("无法解析 TRP 结构，按原样打包 trophy00.trp");
-                        Log.Write("TRP 解析失败（magic 或条目表异常），按原样打包");
+                        log("Could not parse TRP structure; packaging trophy00.trp unchanged");
+                        Log.Write("TRP parsing failed (invalid magic or entry table); packaging unchanged");
                     }
                     else
                     {
-                        log("单组奖杯集（无 DLC 组），正常打包 trophy00.trp");
-                        Log.Write("TRP 组数=0（单组），正常打包 TRP");
+                        log("Single trophy set (no DLC groups); packaging trophy00.trp normally");
+                        Log.Write("TRP group count=0 (single group); packaging TRP normally");
                     }
                     string trophyDir = Path.Combine(sceSys, "trophy");
                     Directory.CreateDirectory(trophyDir);
                     File.WriteAllBytes(Path.Combine(trophyDir, "trophy00.trp"), it.Trophy);
                 }
 
-                // 4.5 eboot：默认用自研 UI 版（unlocker-app，CI 放在 template/eboot.bin）。
-                //     796d596 这版在「不带 DLC 奖杯」的游戏上已验证一切正常。
-                //     曾怀疑它导致 NP 错误而默认换回老工具 eboot，实测证伪：
-                //     带 DLC 奖杯的游戏用老工具 eboot 一样报错，分界线是 DLC 奖杯组。
-                //     做对照实验时，在 template 目录放一个空的 use-legacy-eboot 标记，
-                //     就会改用 CONTENTS.zip 自带的 8.6MB 官方 np_trophy sample eboot。
+                // 4.5 eboot: use the custom UI version by default (unlocker-app, placed in
+                // template/eboot.bin by CI). Build 796d596 was verified to work for games without
+                // DLC trophies. It was once suspected of causing NP errors, so the legacy tool
+                // eboot was restored by default; testing disproved this: games with DLC trophies
+                // produced the same error with the legacy eboot, and the distinguishing factor was
+                // the DLC trophy groups. For comparison testing, place an empty use-legacy-eboot
+                // marker in template to use the official 8.6 MB np_trophy sample eboot from CONTENTS.zip.
                 string ebootCustom = Path.Combine(templateDir, "eboot.bin");
                 bool useLegacy = File.Exists(Path.Combine(templateDir, "use-legacy-eboot"));
                 bool useCustom = !useLegacy && File.Exists(ebootCustom);
 
                 if (useCustom)
                 {
-                    // 只认 create-fself 产出的 SCE ELF（e_type=0xFE10）。
-                    // 普通 ELF / SELF 打进去会直接 CE-30045-2，与其装完才失败不如这里就说清楚。
+                    // Accept only SCE ELF output from create-fself (e_type=0xFE10).
+                    // A regular ELF / SELF causes CE-30045-2 when installed, so report it here instead.
                     byte[] eh = File.ReadAllBytes(ebootCustom);
                     if (eh.Length < 20 || eh[0] != 0x7F || eh[1] != (byte)'E' ||
                         eh[2] != (byte)'L' || eh[3] != (byte)'F' ||
                         (eh[16] | (eh[17] << 8)) != 0xFE10)
                     {
-                        log("警告：eboot.bin 不是 SCE ELF，生成的包可能无法启动");
-                        Log.Write("警告：template/eboot.bin 不是 SCE ELF（e_type 应为 0xFE10）");
+                        log("Warning: eboot.bin is not SCE ELF; the generated package may not start");
+                        Log.Write("Warning: template/eboot.bin is not SCE ELF (e_type should be 0xFE10)");
                     }
 
                     string hash;
@@ -223,8 +234,8 @@ namespace PkgStudio
                         hash = BitConverter.ToString(sha.ComputeHash(eh)).Replace("-", "").Substring(0, 8);
 
                     File.Copy(ebootCustom, Path.Combine(target, "eboot.bin"), true);
-                    log("已替换 eboot.bin（自研 UI 版，" + eh.Length + " 字节 SCE ELF，sha1 " + hash + "）");
-                    Log.Write("使用自研 eboot: " + ebootCustom + "（" + eh.Length + " 字节, sha1 " + hash + "）");
+                    log("Replaced eboot.bin (custom UI version, " + eh.Length + " byte SCE ELF, sha1 " + hash + ")");
+                    Log.Write("Using custom eboot: " + ebootCustom + " (" + eh.Length + " bytes, sha1 " + hash + ")");
                 }
                 else
                 {
@@ -237,53 +248,55 @@ namespace PkgStudio
                     using (var sha = System.Security.Cryptography.SHA1.Create())
                         hash = BitConverter.ToString(sha.ComputeHash(eh)).Replace("-", "").Substring(0, 8);
 
-                    log("[对照] 使用模板自带的老工具 eboot（" + eh.Length + " 字节"
-                        + (sce ? " SCE ELF" : "，格式异常") + "，sha1 " + hash + "）");
-                    Log.Write("eboot: 保留 CONTENTS.zip 自带（老工具官方 np_trophy sample），"
-                        + eh.Length + " 字节, sha1 " + hash + ", SCE=" + sce);
+                    log("[Comparison] Using legacy tool eboot from template (" + eh.Length + " bytes"
+                        + (sce ? " SCE ELF" : ", invalid format") + ", sha1 " + hash + ")");
+                    Log.Write("eboot: keeping the legacy tool's official np_trophy sample from CONTENTS.zip, "
+                        + eh.Length + " bytes, sha1 " + hash + ", SCE=" + sce);
                     if (!sce)
-                        throw new Exception("模板自带的 eboot.bin 不是 SCE ELF，无法打包");
+                        throw new Exception("The eboot.bin included with the template is not SCE ELF; cannot package");
                 }
 
-                // 4.6 解锁顺序表：只有自研 UI 版读 /app0/trophy_order.csv，老工具 eboot 不读
+                // 4.6 Unlock order file: only the custom UI reads /app0/trophy_order.csv; the legacy eboot does not.
                 string orderLocal = Path.Combine(outDir, "trophy_order_" + it.TitleId + ".csv");
                 bool hasOrder = useCustom && File.Exists(orderLocal);
                 if (hasOrder)
                 {
                     File.Copy(orderLocal, Path.Combine(target, "trophy_order.csv"), true);
-                    log("已加入解锁顺序表（延迟单位：秒）");
-                    Log.Write("顺序表: " + orderLocal);
+                    log("Added unlock order file (delay unit: seconds)");
+                    Log.Write("Unlock order file: " + orderLocal);
                 }
 
-                // 4.7 界面字体（只有自研 UI 版用 FreeType 画中文，读 /app0/font.ttf）
+                // 4.7 UI font (only the custom UI uses FreeType to render text, reading /app0/font.ttf).
                 string fontCustom = Path.Combine(templateDir, "font.ttf");
                 bool hasFont = useCustom && File.Exists(fontCustom);
                 if (hasFont)
                 {
                     File.Copy(fontCustom, Path.Combine(target, "font.ttf"), true);
-                    Log.Write("界面字体: " + fontCustom);
+                    Log.Write("UI font: " + fontCustom);
                 }
                 else if (useCustom)
                 {
-                    Log.Write("警告：template 里没有 font.ttf，解锁器界面会因为没有字体而退出");
-                    log("警告：template 缺 font.ttf，界面起不来，请用最新版工具目录");
+                    Log.Write("Warning: font.ttf is missing from template; the unlocker UI will exit because it has no font");
+                    log("Warning: font.ttf is missing from template and the UI cannot start; use the latest tool directory");
                 }
 
-                // 4.7b 奖杯集清单（合集类游戏的关键）。
-                // npbind.dat 是受保护的系统文件：gp4 会把它打进 sce_sys/，系统 trophy
-                // 服务能读，但 big app 运行时 open("/app0/sce_sys/npbind.dat") 会失败。
-                // 所以打包时在这里把 label + NPCOMMID 解析成普通文本放 /app0 根目录，
-                // 解锁器从 /app0/games.csv 读（和 font.ttf / trophy_order.csv 一样可读）。
+                // 4.7b Trophy-set manifest (essential for collection games).
+                // npbind.dat is a protected system file: gp4 places it in sce_sys/, which the
+                // system trophy service can read, but a big app cannot open
+                // open("/app0/sce_sys/npbind.dat") at runtime.
+                // Therefore, parse the label + NPCOMMID into plain text during packaging and place
+                // it in the /app0 root; the unlocker reads /app0/games.csv (which, like font.ttf
+                // and trophy_order.csv, is accessible).
                 bool hasGames = useCustom;
                 if (hasGames)
                 {
                     int n = WriteGamesCsv(it.Npbind, Path.Combine(target, "games.csv"));
-                    Log.Write("奖杯集清单: " + n + " 个（games.csv）");
-                    log("奖杯集清单: " + n + " 个");
+                    Log.Write("Trophy-set manifest: " + n + " entries (games.csv)");
+                    log("Trophy-set manifest: " + n + " entries");
                 }
 
-                // 4.8 图标：用游戏自己的 icon0.png 当底图，中间叠一个奖杯图标。
-                //     gp4 里本来就有 sce_sys/icon0.png 条目，直接覆盖文件即可。
+                // 4.8 Icon: use the game's own icon0.png as the background, with a trophy icon overlaid in the center.
+                //     gp4 already has a sce_sys/icon0.png entry, so replace the file directly.
                 string overlayPath = Path.Combine(templateDir, "icon1.png");
                 byte[] overlay = File.Exists(overlayPath) ? File.ReadAllBytes(overlayPath) : null;
                 string iconDst = Path.Combine(sceSys, "icon0.png");
@@ -291,38 +304,38 @@ namespace PkgStudio
                 if (composed != null)
                 {
                     File.WriteAllBytes(iconDst, composed);
-                    log("图标：游戏封面 + 奖杯（512×512）");
-                    Log.Write("已合成 icon0.png（" + composed.Length + "B，底图 "
-                        + (it.Icon0 != null && it.Icon0.Length > 0 ? "游戏图标" : "模板图标") + "）");
+                    log("Icon: game cover + trophy (512×512)");
+                    Log.Write("Composed icon0.png (" + composed.Length + "B, background: "
+                        + (it.Icon0 != null && it.Icon0.Length > 0 ? "game icon" : "template icon") + ")");
                 }
                 else if (overlay == null)
                 {
-                    log("警告：template 里缺 icon1.png，图标保持模板原样");
-                    Log.Write("警告：template 里缺 icon1.png，未合成图标");
+                    log("Warning: icon1.png is missing from template; keeping template icon unchanged");
+                    Log.Write("Warning: icon1.png is missing from template; icon was not composed");
                 }
                 else
                 {
-                    log("警告：没有可用底图，图标保持模板原样");
+                    log("Warning: no usable background; keeping template icon unchanged");
                 }
 
-                // 4. gp4：只改 content_id
+                // 4. gp4: change content_id only.
                 string xml = File.ReadAllText(gp4Src, Encoding.UTF8);
                 xml = ReplaceContentId(xml, newContentId);
 
-                // 4.9 不打包 TRP 时，必须把 gp4 里对应的文件条目一并移除，
-                //     否则 img_create 会因为 orig 文件缺失直接报错。
+                // 4.9 When omitting the TRP, also remove its file entry from gp4;
+                //     otherwise img_create reports an error because the orig file is missing.
                 if (skipTrp)
                 {
                     const string trpLine = "<file targ_path=\"sce_sys/trophy/trophy00.trp\"";
                     int p = xml.IndexOf(trpLine, StringComparison.OrdinalIgnoreCase);
                     if (p < 0)
-                        throw new Exception("已决定不打包 trophy00.trp，但 gp4 里没找到对应文件条目，无法继续");
+                        throw new Exception("trophy00.trp will not be packaged, but its file entry was not found in gp4; cannot continue");
                     int e = xml.IndexOf('>', p);
                     if (e < 0)
-                        throw new Exception("gp4 里 trophy00.trp 条目格式异常");
+                        throw new Exception("Invalid trophy00.trp entry format in gp4");
                     xml = xml.Remove(p, e - p + 1);
-                    log("gp4 已移除 trophy00.trp 条目");
-                    Log.Write("no-trophy-trp: 已从 gp4 移除 sce_sys/trophy/trophy00.trp");
+                    log("Removed trophy00.trp entry from gp4");
+                    Log.Write("no-trophy-trp: removed sce_sys/trophy/trophy00.trp from gp4");
                 }
 
                 if ((hasOrder || hasFont || hasGames) && xml.IndexOf("</files>", StringComparison.Ordinal) > 0)
@@ -342,20 +355,20 @@ namespace PkgStudio
                 string gp4 = Path.Combine(work, "project.gp4");
                 File.WriteAllText(gp4, xml, new UTF8Encoding(false));
 
-                // 5. 打包
+                // 5. Package.
                 if (!Directory.Exists(outDir))
                     Directory.CreateDirectory(outDir);
 
-                log("打包中…");
+                log("Packaging...");
                 HashSet<string> before = new HashSet<string>(
                     Directory.GetFiles(outDir, "*.pkg"), StringComparer.OrdinalIgnoreCase);
 
                 string output = Orbis.Run(orbis,
                     "img_create --oformat pkg \"" + gp4 + "\" \"" + outDir + "\"", tools);
-                Log.Write("img_create 输出: " + (string.IsNullOrEmpty(output) ? "(空)" : Trim(output)));
+                Log.Write("img_create output: " + (string.IsNullOrEmpty(output) ? "(empty)" : Trim(output)));
 
                 if (output.IndexOf("[Error]", StringComparison.OrdinalIgnoreCase) >= 0)
-                    throw new Exception("img_create 报错了，产物不可用。\r\n\r\norbis-pub-cmd 输出：\r\n" + Trim(output));
+                    throw new Exception("img_create reported an error; the artifact is unusable.\r\n\r\norbis-pub-cmd output:\r\n" + Trim(output));
 
                 string made = null;
                 foreach (string f in Directory.GetFiles(outDir, "*.pkg"))
@@ -363,9 +376,9 @@ namespace PkgStudio
                     if (!before.Contains(f)) { made = f; break; }
                 }
                 if (made == null)
-                    throw new Exception("img_create 没有产出 pkg（输出目录里没有新文件）。\r\n\r\norbis-pub-cmd 输出：\r\n" + Trim(output));
+                    throw new Exception("img_create did not produce a pkg (no new file in the output directory).\r\n\r\norbis-pub-cmd output:\r\n" + Trim(output));
 
-                // 6. 改成易读的 ASCII 名字
+                // 6. Rename to a readable ASCII filename.
                 string nice = Path.Combine(outDir, SafeName(it.Title) + "_" + newId + ".pkg");
                 try
                 {
@@ -388,24 +401,25 @@ namespace PkgStudio
             const string marker = "content_id=\"";
             int i = xml.IndexOf(marker, StringComparison.OrdinalIgnoreCase);
             if (i < 0)
-                throw new Exception("gp4 里找不到 content_id");
+                throw new Exception("content_id not found in gp4");
 
             int start = i + marker.Length;
             int end = xml.IndexOf('"', start);
             if (end < 0)
-                throw new Exception("gp4 的 content_id 格式异常");
+                throw new Exception("Invalid content_id format in gp4");
 
             return xml.Substring(0, start) + newContentId + xml.Substring(end);
         }
 
         /// <summary>
-        /// 把 npbind.dat 里的 service label + NPCOMMID 写成 app0 根目录可读的 games.csv。
+        /// Writes the service label + NPCOMMID from npbind.dat to games.csv in the app0 root,
+        /// where it can be read by the application.
         ///
-        /// npbind = 132B 头 + N*384B 块 + 16B 尾；头 @0x1C 是大端块数，
-        /// 块 +0 = "NPWRxxxxx_00"(12B)，+16 = ASCII 数字的 NP Service Label。
-        /// 单奖杯集游戏是 '0'；Uncharted 合集是 '1'/'2'/'3'（没有 0）。
-        /// CSV 每行：label,label_ascii,npcommid；'#' 开头是注释。
-        /// 解析不出任何块时写一行 "0,48,single" 兜底，保证解锁器行为与旧版一致。
+        /// npbind = 132B header + N*384B blocks + 16B trailer; the big-endian block count is at
+        /// header offset 0x1C. Block +0 = "NPWRxxxxx_00" (12B); +16 = ASCII-digit NP Service Label.
+        /// Single-set games use '0'; the Uncharted collection uses '1'/'2'/'3' (no 0).
+        /// CSV format per line: label,label_ascii,npcommid; lines beginning with '#' are comments.
+        /// If no blocks can be parsed, writes "0,48,single" as a fallback to preserve legacy behavior.
         /// </summary>
         private static int WriteGamesCsv(byte[] d, string path)
         {
@@ -445,9 +459,11 @@ namespace PkgStudio
         }
 
         /// <summary>
-        /// 数 npbind.dat 里的 NPCOMMID 块数（合集类游戏 > 1）。
-        /// 与 WriteGamesCsv 同一套解析：132B 头 + N*384B 块，头 @0x1C 是大端块数。
-        /// 用途：多 commid 时不能只打包第一个 commid 的 TRP（见 skipTrp 判断）。
+        /// Counts NPCOMMID blocks in npbind.dat (greater than 1 for collection games).
+        /// Uses the same parsing as WriteGamesCsv: 132B header + N*384B blocks; big-endian
+        /// block count at header offset 0x1C.
+        /// Used to avoid packaging only the first commid's TRP when there are multiple commids
+        /// (see the skipTrp check).
         /// </summary>
         private static int CountNpCommIds(byte[] d)
         {
@@ -471,16 +487,19 @@ namespace PkgStudio
         }
 
         /// <summary>
-        /// 数 TRP 里 DLC 奖杯组图标（GRxxx.PNG）的数量 = DLC 奖杯组数。
+        /// Counts DLC trophy-group icons (GRxxx.PNG) in the TRP; this equals the number of DLC trophy groups.
         ///
-        /// TRP 条目表结构已用主机上 5 个真实游戏的 conf 文件验证：
-        /// 文件头 magic 为 DCA24D00（落盘字节 dc a2 4d 00），条目表从 0x60 开始，
-        /// 每条 0x40 字节，前 32 字节是以 \0 结尾的文件名。
-        /// 实测组图标数与主机 trophy_local.db 的 group_num 完全一致：
-        ///   情热传说 1（艾莉莎後日譚） / NPWR06616 0 / NPWR09367 1 /
+        /// TRP entry-table structure was verified using conf files from five real console games:
+        /// header magic is DCA24D00 (on-disk bytes dc a2 4d 00), the entry table starts at 0x60,
+        /// entries are 0x40 bytes each, and the first 32 bytes contain a null-terminated filename.
+        /// Testing showed the number of group icons exactly matches group_num in the console's
+        /// trophy_local.db:
+        ///   Tales of Zestiria 1 (Alisha's After Episode) / NPWR06616 0 / NPWR09367 1 /
         ///   DRIVECLUB 21 / DJMAX RESPECT 14
-        /// 注意：TROP_XX.ESFM 文件数≠组数（单组游戏也常有十几个 ESFM），不能用它判断。
-        /// 解析失败（magic 不对 / 条目表读不下去）返回 -1，调用方按原样打包兜底。
+        /// Note: the number of TROP_XX.ESFM files is not the number of groups (single-group games
+        /// often have a dozen ESFM files), so it cannot be used to determine the count.
+        /// Returns -1 on parsing failure (invalid magic / unreadable entry table); the caller
+        /// falls back to packaging the TRP unchanged.
         /// </summary>
         private static int CountTrophyGroupIcons(byte[] trp)
         {
@@ -494,16 +513,16 @@ namespace PkgStudio
             {
                 int len = 0;
                 while (len < 32 && trp[off + len] != 0) len++;
-                if (len == 0) break;                        // 空名 = 条目表结束
+                if (len == 0) break;                        // Empty name = end of the entry table.
                 bool printable = true;
                 for (int i = 0; i < len; i++)
                 {
                     byte c = trp[off + i];
                     if (c < 0x21 || c > 0x7E) { printable = false; break; }
                 }
-                if (!printable) break;                      // 走进数据区了
+                if (!printable) break;                      // Reached the data region.
 
-                // GR + 至少 1 位数字 + .PNG
+                // GR + at least one digit + .PNG
                 if (len > 6 && trp[off] == (byte)'G' && trp[off + 1] == (byte)'R'
                     && trp[off + len - 4] == (byte)'.' && trp[off + len - 3] == (byte)'P'
                     && trp[off + len - 2] == (byte)'N' && trp[off + len - 1] == (byte)'G')
@@ -541,10 +560,12 @@ namespace PkgStudio
         }
 
         /// <summary>
-        /// 把游戏标题变成合法的 Windows 文件名，但**保留中文/日文等非英文字符**。
-        /// 以前是「只留 A-Z0-9 空格 - _」，结果中文标题全被吞掉，出来的包名只剩 Title ID。
-        /// 现在只处理 Windows 不允许的 9 个字符，并把它们换成对应的全角字符
-        /// （例如 Uncharted: xxx → Uncharted：xxx），信息不丢、文件也能建。
+        /// Converts the game title to a valid Windows filename while **preserving non-English characters**.
+        /// Previously, only A-Z0-9, spaces, hyphens, and underscores were retained, stripping
+        /// non-English titles and leaving only the Title ID in the package name.
+        /// Now only the nine characters forbidden by Windows are replaced with their full-width
+        /// equivalents (e.g. Uncharted: xxx → Uncharted：xxx), preserving information while
+        /// keeping the filename valid.
         /// </summary>
         public static string SafeName(string title)
         {
@@ -577,14 +598,14 @@ namespace PkgStudio
                 s = s.Replace("  ", " ");
             s = s.Trim().TrimEnd('.', ' ');
 
-            // 给 "标题_ID.pkg" 留出余量，避免总路径过 MAX_PATH
+            // Leave room for "title_ID.pkg" to keep the total path below MAX_PATH.
             if (s.Length > 80)
                 s = s.Substring(0, 80).TrimEnd('.', ' ', '　');
 
             return s.Length == 0 ? "Unlocker" : s;
         }
 
-        /// <summary>按原 Title ID 派生唯一的 XDPX#####，和旧版工具保持一致。</summary>
+        /// <summary>Derives a unique XDPX##### from the original Title ID, matching the legacy tool.</summary>
         public static string NewTitleId(string gameTitleId)
         {
             uint h = 2166136261u;
@@ -598,7 +619,7 @@ namespace PkgStudio
 
         private static string Trim(string s)
         {
-            if (string.IsNullOrEmpty(s)) return "(无输出)";
+            if (string.IsNullOrEmpty(s)) return "(no output)";
             return s.Length > 1500 ? s.Substring(0, 1500) : s;
         }
     }

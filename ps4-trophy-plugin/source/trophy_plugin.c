@@ -1,21 +1,20 @@
 /*
- * trophy_plugin.c - 在"游戏进程内"解锁奖杯
+ * trophy_plugin.c - Unlock trophies inside the game process
  *
- * 这是和独立 App 的根本区别：插件被 GoldHEN 注入到正在运行的游戏里，
- * 进程的 NP Communication ID 天然就是当前游戏，所以 sceNpTrophyUnlockTrophy
- * 走的是系统真正的奖杯管理器 —— 会写 TROPUSR.DAT / 更新时间戳 / 计入完成率，
- * 也就是你说的"实际解锁"，不是改 trophy_local.db 的假解锁。
+ * This is the fundamental difference from a standalone app: GoldHEN injects the plugin into
+ * the running game, whose NP Communication ID is already the current game. Therefore,
+ * sceNpTrophyUnlockTrophy uses the real system trophy manager — writes TROPUSR.DAT, updates
+ * timestamps, and counts toward completion — a "real unlock", not a fake unlock that edits trophy_local.db.
  *
- * 拿上下文的方式：不去自己造第二个 trophry context（可能和游戏冲突），
- * 而是 hook 游戏自己的 sceNpTrophyRegisterContext，把它的 (context, handle)
- * 偷下来复用。
+ * Context retrieval: do not create a second trophy context (which may conflict with the game).
+ * Instead, hook the game's sceNpTrophyRegisterContext and capture its (context, handle) for reuse.
  *
- * 操作（游戏内）：
- *   L3 + R3   呼出/收起奖杯浏览
- *   十字键上下 切换奖杯（横幅提示当前奖杯名与状态）
- *   X         解锁当前奖杯
- *   三角      解锁全部
- *   O         收起浏览
+ * Controls (in game):
+ *   L3 + R3   Open / close trophy browser
+ *   D-pad up/down  Switch trophies (banner shows current trophy name and status)
+ *   X         Unlock current trophy
+ *   Triangle  Unlock all
+ *   O         Close browser
  */
 #include <string.h>
 #include <stdio.h>
@@ -33,8 +32,8 @@
 #include "trophy_plugin.h"
 #include "unlock_order.h"
 
-/* 这些按键/端口常量在 orbis/_types/pad.h 里是 enum，不是宏。
- * 所以不能用 #ifdef 探测（#ifdef 只看宏），这里直接采用 ORBIS_ 命名。 */
+/* These button/port constants are enums in orbis/_types/pad.h, not macros.
+ * Therefore, #ifdef cannot detect them (it checks macros only); use ORBIS_ names directly. */
 typedef OrbisPadData pad_data_t;
 
 #define BTN_CROSS    ORBIS_PAD_BUTTON_CROSS
@@ -49,9 +48,8 @@ typedef OrbisPadData pad_data_t;
 #define PAD_PORT_STANDARD ORBIS_PAD_PORT_TYPE_STANDARD
 
 #define TROPHY_MAX_IDS  256
-#define PICKER_TIMEOUT_US  (120 * 1000 * 1000)   /* 等游戏注册上下文，最多 120s */
-
-/* ---- libSceNpTrophy 里 dlsym 出来的函数指针 ---- */
+#define PICKER_TIMEOUT_US  (120 * 1000 * 1000)   /* Wait up to 120s for the game to register its context. */
+/* ---- Function pointers retrieved from libSceNpTrophy using dlsym ---- */
 typedef int32_t (*fn_create_ctx)(int32_t *, int32_t, uint32_t, uint64_t);
 typedef int32_t (*fn_create_hdl)(int32_t *);
 typedef int32_t (*fn_reg_ctx)(int32_t, int32_t, uint64_t);
@@ -64,25 +62,25 @@ static fn_reg_ctx  p_RegisterContext;
 static fn_get_info p_GetTrophyInfo;
 static fn_unlock   p_UnlockTrophy;
 
-static fn_reg_ctx  p_RegisterContextOrig;   /* detour 的 trampoline */
+static fn_reg_ctx  p_RegisterContextOrig;   /* Detour trampoline */
 
 static int32_t    g_ctx = -1;
 static int32_t    g_hdl = -1;
 static volatile int g_run;
 static Detour     g_detour;
 
-/* 当前游戏的 TITLE_ID（CUSAxxxxx），用来找它自己的解锁顺序文件 */
+/* Current game's TITLE_ID (CUSAxxxxx), used to find its unlock order file. */
 static char       g_tid[16];
 
-/* ---------------- 手柄输入 ----------------
- * 第三条路，也是唯一零风险的：
- *   scePadGetHandle() 返回"游戏已经打开的那个句柄"，我们只是拿它读状态。
- * 不 detour（不改游戏代码，不会和游戏抢执行）、不 scePadInit、
- * 不 scePadOpen（不会和游戏抢端口）。
+/* ---------------- Controller input ----------------
+ * Third approach, and the only zero-risk one:
+ *   scePadGetHandle() returns the handle already opened by the game; we only read its state.
+ * No detour (no game code changes or execution conflicts), no scePadInit,
+ * and no scePadOpen (no port contention with the game).
  */
 static int g_padHandle = -1;
-static volatile uint32_t g_btn;        /* 最近一次读到的按键位 */
-static volatile int      g_btnReady;   /* 是否已经成功读到过 */
+static volatile uint32_t g_btn;        /* Most recently read button bits */
+static volatile int      g_btnReady;   /* Whether a successful read has occurred */
 
 static int pad_acquire(void)
 {
@@ -123,7 +121,7 @@ static void pad_poll(void)
     }
 }
 
-/* ---------------- 上下文捕获 ---------------- */
+/* ---------------- Context capture ---------------- */
 
 static int32_t RegisterContextHook(int32_t ctx, int32_t hdl, uint64_t unk)
 {
@@ -164,9 +162,9 @@ static void install_capture_hook(void)
         &g_detour, (uint64_t)p_RegisterContext, (void *)RegisterContextHook);
 }
 
-/* 尝试一次取句柄并读一帧，用于确认输入是否就绪 */
+/* Tries to get the handle and read one frame, to check whether input is ready. */
 
-/* 游戏不用奖杯、或者 hook 没命中时的兜底：自己建一个上下文 */
+/* Fallback if the game does not use trophies or the hook did not fire: create a context. */
 static int try_self_context(void)
 {
     if (!p_CreateContext || !p_CreateHandle || !p_RegisterContext)
@@ -191,7 +189,7 @@ static int try_self_context(void)
     return 0;
 }
 
-/* ---------------- 奖杯查询 ---------------- */
+/* ---------------- Trophy queries ---------------- */
 
 static int trophy_count(void)
 {
@@ -247,7 +245,7 @@ static int unlock_one(int id)
     return rc;
 }
 
-/* ---------------- 交互 ---------------- */
+/* ---------------- Interaction ---------------- */
 
 static void show(int id, int count, int idx)
 {
@@ -262,14 +260,14 @@ static void show(int id, int count, int idx)
            idx + 1, count, id, name, unlocked ? "UNLOCKED" : "locked");
 }
 
-/* 每次取值前读一帧游戏自己的句柄 */
+/* Read one frame from the game's own handle before each value retrieval. */
 static uint32_t read_buttons(void)
 {
     pad_poll();
     return g_btn;
 }
 
-/* 返回 1 表示要退出浏览模式 */
+/* Returns 1 to exit browser mode. */
 static int picker_step(void)
 {
     static uint32_t prev;
@@ -288,12 +286,12 @@ static int picker_step(void)
         } else {
             show(idx, count, idx);
         }
-        return 1;    /* 交给主循环切换模式 */
+        return 1;    /* Let the main loop switch modes. */
     }
     return 0;
 }
 
-/* ---------------- 批量解锁（按顺序表） ---------------- */
+/* ---------------- Unlock all (using the order file) ---------------- */
 
 static void sleep_interruptible(int ms)
 {
@@ -304,8 +302,10 @@ static void sleep_interruptible(int ms)
     }
 }
 
-/* 有顺序文件就按它走：跳过已解锁的，第一个没解锁的立刻解，之后按文件里的延迟。
- * 中途退出游戏（g_run 变 0）就停；下次再点批量解锁，会跳过已解锁的从剩下的继续。 */
+/* If an order file exists, follow it: skip already-unlocked trophies, unlock the first locked one
+ * immediately, then follow the file's delays.
+ * Stop if the game exits (g_run becomes 0); the next unlock-all operation skips already-unlocked
+ * trophies and resumes with the remaining ones. */
 static void unlock_all(int count)
 {
     static int ids[UO_MAX];
@@ -315,9 +315,9 @@ static void unlock_all(int count)
     int ok = 0, skipped = 0, bad = 0;
 
     if (n <= 0) {
-        /* 没加入顺序 → 保持原来的逻辑：按奖杯 ID 顺序全解，没有延迟 */
-        debug_printf("unlock all: 无顺序文件，按默认顺序 0..%d\n", count - 1);
-        /* 0 号是白金，提前解锁会出错：先 1..count-1，最后才 0 */
+        /* No order file → retain original behavior: unlock all in trophy ID order without delays. */
+        debug_printf("unlock all: no order file; using default order 0..%d\n", count - 1);
+        /* Trophy 0 is Platinum and cannot be unlocked early: unlock 1..count-1 first, then 0. */
         for (int pass = 0; pass < 2 && g_run; pass++) {
             int from = (pass == 0) ? 1 : 0;
             int to = (pass == 0) ? count : 1;
@@ -413,7 +413,7 @@ static void browse(int count)
             }
         } else if (edge & BTN_TRIANGLE) {
             if (!confirmAll) {
-                /* 解锁全部不可逆（同步后无法撤销），要求连按两次 */
+                /* Unlocking all is irreversible (cannot be undone after sync); require two presses. */
                 confirmAll = 1;
                 Notify(TEX_ICON_SYSTEM, "unlock ALL %d trophies? press Triangle again", count);
             } else {
@@ -421,7 +421,7 @@ static void browse(int count)
                 active = 0;
             }
         } else if (edge & BTN_SQUARE) {
-            /* 生成这个游戏的解锁顺序文件，再用 FTP 在电脑上改 */
+            /* Generate this game's order file, then edit it on a computer over FTP. */
             confirmAll = 0;
             int rc = uo_write_template(g_tid, count, 1500);
             if (rc == 0)
@@ -438,11 +438,10 @@ static void browse(int count)
     }
 }
 
-/* ---------------- 主线程 ---------------- */
-
-/* 设置文件 /data/GoldHEN/trophy_unlocker.cfg
- *   enable=0        插件只加载、只写日志，什么都不做（用来判断卡死是不是插件引起的）
- *   selfcontext=1   没抓到游戏的奖杯上下文时，自己新建一个（有风险，默认关） */
+/* ---------------- Main thread ---------------- */
+/* Configuration file /data/GoldHEN/trophy_unlocker.cfg
+ *   enable=0        Load the plugin and write logs only; do nothing (to check whether a freeze is caused by the plugin).
+ *   selfcontext=1   Create a context if the game's trophy context was not captured (risky; disabled by default). */
 #define CFG_PATH "/data/GoldHEN/trophy_unlocker.cfg"
 
 static int g_enable  = 1;
@@ -454,8 +453,8 @@ static void load_cfg(void)
     if (!f) {
         FILE *w = fopen(CFG_PATH, "w");
         if (w) {
-            fputs("# enable=0 -> 插件只写日志，不做任何操作（排查卡死用）\n"
-                  "# selfcontext=1 -> 抓不到游戏上下文时自己新建（有风险）\n"
+            fputs("# enable=0 -> Log only; do not perform any operations (for diagnosing freezes).\n"
+                  "# selfcontext=1 -> Create a context if the game's context is not captured (risky).\n"
                   "enable=1\nselfcontext=0\n", w);
             fclose(w);
         }
@@ -492,7 +491,7 @@ static void *worker(void *arg)
     }
     install_capture_hook();
 
-    /* 等游戏自己注册奖杯上下文 */
+    /* Wait for the game to register its trophy context. */
     for (int waited = 0; waited < PICKER_TIMEOUT_US && g_ctx < 0 && g_run; waited += 200000)
         sceKernelUsleep(200000);
 
@@ -504,19 +503,19 @@ static void *worker(void *arg)
 
     debug_printf("ready: ctx=%d handle=%d\n", g_ctx, g_hdl);
 
-    /* 从游戏自己的 param.sfo 取 TITLE_ID，用来找 /data/GoldHEN/trophy_unlocker/<TID>.csv */
+    /* Get TITLE_ID from the game's param.sfo to find /data/GoldHEN/trophy_unlocker/<TID>.csv. */
     if (uo_title_id(g_tid, (int)sizeof(g_tid)) != 0)
-        debug_printf("拿不到 TITLE_ID，顺序文件将不可用，只能按默认顺序解锁\n");
+        debug_printf("Could not get TITLE_ID; order file unavailable, using default unlock order\n");
 
-    /* 等系统把奖杯集挂好再数，太早会得到 0 */
+    /* Wait for the system to mount the trophy set before counting; too early returns 0. */
     sceKernelUsleep(1000000);
     int n = trophy_count();
     debug_printf("trophy count=%d\n", n);
     Notify(TEX_ICON_SYSTEM, "Trophy Unlocker ready: %d trophies, L3/R3", n);
 
-    /* 输入：拿游戏已打开的句柄。游戏通常过了 logo / 过场 / 标题画面
-     * 才开始读手柄，所以这里最多等 5 分钟；等不到也继续待着，
-     * 绝不退出、也绝不影响游戏本身。 */
+    /* Input: get the handle already opened by the game. Games often begin reading controller
+     * input only after the logo / cutscene / title screen, so wait up to 5 minutes. If no handle
+     * is found, remain resident; never exit or affect the game itself. */
     for (int sec = 0; sec < 300 && g_run && !g_btnReady; sec++) {
         pad_poll();
         if (sec == 15)
@@ -538,7 +537,7 @@ static void *worker(void *arg)
         sceKernelUsleep(50000);
     }
 
-    /* 句柄是游戏打开的，不能由我们关闭 —— 关掉会把游戏的输入一起弄坏 */
+    /* The game opened this handle; do not close it, or the game's input will also break. */
     g_padHandle = -1;
     Detour_RestoreFunction(&g_detour);
     Detour_Destroy(&g_detour);
@@ -549,9 +548,9 @@ int trophy_plugin_start(void)
 {
     g_run = 1;
 
-    /* 用 scePthreadCreate：PS4 的 pthread 实现在 libkernel 里，
-     * 是这套生态（apollo、GoldHEN 各插件）建后台线程的标准做法。
-     * sceKernelCreateThread 不在 libkernel 的 stub 里，链接会失败。 */
+    /* Use scePthreadCreate: the PS4 pthread implementation is in libkernel and is the standard
+     * way for this ecosystem (Apollo, GoldHEN plugins) to create background threads.
+     * sceKernelCreateThread is not in the libkernel stub, so linking would fail. */
     OrbisPthread tid;
     int rc = scePthreadCreate(&tid, NULL, worker, NULL, "trophy_worker");
     if (rc != 0) {

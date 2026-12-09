@@ -215,7 +215,7 @@ void font_draw_fit(int slot, int x, int y_top, int max_px, const char *utf8, uin
 
     right = x + max_px;
     if (right > GFX_WIDTH - 8)
-        right = GFX_WIDTH - 8;          /* 硬安全边界，绝不允许画到屏幕外 */
+        right = GFX_WIDTH - 8;          /* Hard safety boundary; never draw off-screen. */
     if (pen >= right)
         return;
 
@@ -252,7 +252,7 @@ void font_draw_fit(int slot, int x, int y_top, int max_px, const char *utf8, uin
     }
 
     if (truncated) {
-        /* 末尾补三个点，让人知道是显示不下而不是名字本身就这么短 */
+        /* Append three dots so it is clear the text was truncated, rather than originally that short. */
         for (int k = 0; k < 3; k++) {
             int adv;
 

@@ -1,146 +1,172 @@
 # PS4 Trophy Pkg Studio
 
-给 PS4 游戏生成「奖杯解锁器」PKG 的 Windows 图形工具。解锁通过系统奖杯管理器
-（`sceNpTrophyUnlockTrophy`）完成，带真实时间戳与完成率；支持解锁顺序表（按秒控制节奏）、
-中文界面、图标合成，并对多组 DLC 奖杯游戏做了自动适配。
+A Windows graphical tool for creating PS4 game PKGs with a trophy unlocker. Unlocking is
+performed through the system trophy manager (`sceNpTrophyUnlockTrophy`), with real timestamps
+and completion percentages. It supports unlock-order files (to control pacing by seconds),
+an English interface, icon composition, and automatic handling of games with multiple DLC trophy groups.
 
-> ⚠️ **注意**：只影响本机数据。奖杯一旦与 PSN 同步即不可逆，动手前建议断网并备份
-> `/user/home/<uid>/trophy/`。本项目仅供学习研究，请自行承担使用风险。
+> ⚠️ **Warning**: This only affects local data. Once trophies are synced with PSN, the change
+> cannot be undone. We recommend disconnecting from the network and backing up
+> `/user/home/<uid>/trophy/` first. This project is for learning and research; use it at your own risk.
 
-## `pkg-studio/` —— 主工具（推荐）
+## `pkg-studio/` — Main tool (recommended)
 
-独立 WinForms 应用。
+A standalone WinForms application.
 
-- 左侧表格：把游戏 `pkg` **直接拖进来**（支持多选）或点「导入 PKG」，自动解包并读 `param.sfo`
-- 按 `CATEGORY` 分类：`gd` = 游戏（可打包）、`gp` = 更新、`ac` = DLC。
-  后两种会标红并注明「不可用」，因为奖杯包只能从本体生成
-- 输出目录默认是 **exe 同目录下的 `PKG` 文件夹**（启动即建好），可点「浏览..」改；
-  模板固定用 exe 同目录的 `template/`，不提供手动修改，换目录/换机器都不会失效
-- 「扫描 FTP」把 PS4 上的游戏以同一张表列出
-  （同时识别 `CUS*` 游戏与 `XDPX*` 旧解锁器 —— **旧解锁器可直接当提取源再出新包**，
-  原游戏 PKG 删了也不用重新下载）
-- 打包出的 pkg 文件名保留中文/日文等非英文字符（只把 Windows 不允许的
-  `\ / : * ? " < > |` 换成全角，信息不丢）
-- 打包只做**等长就地替换**（`TITLE_ID` 9 字符、`CONTENT_ID` 里的同段 9 字符），
-  不重建 param.sfo 结构 —— 整体重写会导致 PS4 拒装（CE-34629）
-- **多组 DLC 奖杯保护**：自动统计 TRP 里的奖杯组数（`GRxxx.PNG` 图标），单组游戏正常
-  打包 `trophy00.trp`；多组游戏自动不带 TRP，解锁器注册到主机上已生成的奖杯集
-  （需该游戏在主机上启动过一次）。多组游戏带 TRP 出包可能导致主机奖杯库出现
-  「空记录」，进而全主机奖杯操作报 NP-32339-0
-- 顺序表文件按 `trophy_order_<TITLE_ID>.csv` 命名放在输出目录即随包打入
+- Left-hand table: **drag and drop** game `pkg` files (multiple selection supported), or click
+  "Import PKG"; the tool automatically extracts the package and reads `param.sfo`.
+- Categorizes by `CATEGORY`: `gd` = game (can be packaged), `gp` = update, `ac` = DLC.
+  The latter two are marked in red and labeled "Unavailable" because trophy packages can only be
+  generated from the base game.
+- The default output directory is the **`PKG` folder beside the exe** (created at startup);
+  click "Browse..." to change it. The template is fixed at `template/` beside the exe and cannot
+  be changed manually, so it remains valid when moving the app or using another machine.
+- "Scan FTP" lists PS4 games in the same table
+  (including both `CUS*` games and legacy `XDPX*` unlockers — **legacy unlockers can be used
+  directly as extraction sources to create new packages**, even if the original game PKG has
+  been deleted and need not be downloaded again).
+- Generated pkg filenames preserve non-English characters (only Windows-invalid
+  `\ / : * ? " < > |` are replaced by their full-width equivalents, without losing information).
+- Packaging only performs **equal-length in-place replacements** (`TITLE_ID` is 9 characters,
+  as is the corresponding segment of `CONTENT_ID`); it does not rebuild the `param.sfo` structure.
+  Rewriting it wholesale can make the PS4 reject the package (CE-34629).
+- **Protection for multiple DLC trophy groups**: automatically counts trophy groups in the TRP
+  (`GRxxx.PNG` icons). Single-group games package `trophy00.trp` normally; multi-group games omit
+  the TRP, and the unlocker registers with the trophy sets already created on the console
+  (the game must have been launched on the console once). Including a TRP for a multi-group game
+  can create an "empty record" in the console trophy database and cause NP-32339-0 for all trophy operations.
+- Name an order file `trophy_order_<TITLE_ID>.csv` and place it in the output directory to include it in the package.
 
-构建：`.github/workflows/studio.yml` 在 `windows-latest` 上编译，并把上游
-`TrophyUnlocker/Resources` 的 `.gp4` 工程、`orbis-pub-cmd.exe`、`CONTENTS.zip`
-与 `icon1.png` 等复制到产物目录的 `template/` 下。
-**发布的 zip 是完整版**，解压即可打包，不需要再自己找 Sony 的模板文件
-（这些文件来自上游 [PS4_Tools](https://github.com/xXxTheDarkprogramerxXx/PS4_Tools) 的
-`TrophyUnlocker/Resources`，仓库源码本身不含）。
-下载 Release 里的 `PkgStudio-v*.zip` 即可开始。
+Build: `.github/workflows/studio.yml` compiles on `windows-latest` and copies the upstream
+`TrophyUnlocker/Resources` `.gp4` project, `orbis-pub-cmd.exe`, `CONTENTS.zip`,
+`icon1.png`, and other files into `template/` in the artifact directory.
+**The published zip is complete**: extract it and start packaging without sourcing Sony template files yourself.
+These files come from `TrophyUnlocker/Resources` in upstream
+[PS4_Tools](https://github.com/xXxTheDarkprogramerxXx/PS4_Tools); they are not included in this repository's source.
+Download `PkgStudio-v*.zip` from Releases to get started.
 
-## `unlocker-app/` —— 解锁器本体（C，随 PKG 走）
+## `unlocker-app/` — Unlocker application (C, bundled in the PKG)
 
-用 OpenOrbis 工具链构建的独立 pkg 应用：`VideoOut` 出画面、`Pad` 读手柄、
-`FreeType` 画中文字，链接官方 `libSceNpTrophy` stub。
-构建产物为 SCE ELF（`create-fself -out=`），塞进 pkg 当 `eboot.bin`。
+A standalone PKG application built with the OpenOrbis toolchain: `VideoOut` renders the screen,
+`Pad` reads the controller, `FreeType` renders text, and it links the official
+`libSceNpTrophy` stub. The build produces an SCE ELF (`create-fself -out=`), which is placed in
+the PKG as `eboot.bin`.
 
-奖杯列表每行显示**名称 + 说明**（说明取自 `sceNpTrophyGetTrophyInfo` 的
-`OrbisNpTrophyDetails.TrophyDetails`，换行压成空格、按 UTF-8 字符边界截断），
-右侧另有一列**奖杯种类**（白金 / 金 / 银 / 铜，颜色按等级区分）。
-已解锁的名称为白色、说明为绿色，未解锁的名称和说明都是暗灰色。
-屏幕一页 11 条，说明过长时按宽度截断。
+Each trophy row displays a **name and description** (the description comes from
+`OrbisNpTrophyDetails.TrophyDetails` in `sceNpTrophyGetTrophyInfo`; line breaks are collapsed to
+spaces and text is truncated at UTF-8 character boundaries). A separate column shows the
+**trophy grade** (Platinum / Gold / Silver / Bronze), with colors by grade.
+Unlocked names are white and descriptions green; locked names and descriptions are dark gray.
+There are 11 entries per screen; long descriptions are truncated to fit.
 
-等级取自 `OrbisNpTrophyDetails.Unk00`（OpenOrbis 头文件没有命名字段；
-数值与奖杯库 `tbl_trophy_flag.grade` 一致：1 白金 / 2 金 / 3 银 / 4 铜），
-启动时会把头 8 个奖杯的原始 `Unk00 / Unk01` 写进运行日志便于核对。
+Grades come from `OrbisNpTrophyDetails.Unk00` (the OpenOrbis headers do not name this field;
+its values match `tbl_trophy_flag.grade` in the trophy database: 1 Platinum / 2 Gold / 3 Silver /
+4 Bronze). At startup, the raw `Unk00 / Unk01` values for the first 8 trophies are written to the
+runtime log for verification.
 
-**0 号奖杯**：只有**确认**它是白金（等级 = 1）时才禁止单独解锁并在一键解锁里排到最后。
-没有白金的游戏、以及**等级读取不到**的情况都按普通奖杯处理，可直接按 X 解锁，
-一键解锁也会把它排进正常顺序 —— 隐藏奖杯在解锁前通常读不到等级，而隐藏奖杯不可能是白金。
+**Trophy 0**: it is only prevented from being unlocked individually and moved to the end of
+one-click unlock when it is **confirmed** to be Platinum (grade = 1).
+Games without a Platinum trophy, and cases where the **grade cannot be read**, treat it as a
+regular trophy that can be unlocked with X and placed in its normal one-click unlock order.
+Hidden trophies usually do not expose their grade before unlocking, and hidden trophies cannot be Platinum.
 
-游戏内按键：
+In-game controls:
 
-| 按键 | 作用 |
+| Button | Action |
 |---|---|
-| ↑ / ↓ | 移动光标 |
-| L2 / R2 | 上下翻页 |
-| `X` | 解锁光标处的奖杯 |
-| `L1 + ○` | 一键解锁（按顺序表逐个；显示 **当前奖杯 ID**、名称、进度条和真实秒数倒计时；运行中再按 = 停止） |
-| `△` | 刷新解锁状态 |
-| `□` | 切换奖杯集（仅合集类游戏，包里有多个 NPCOMMID 时） |
-| `○` | **不再退出程序**；单独按只弹一条提示，完成界面里仍可退回列表 |
+| ↑ / ↓ | Move cursor |
+| L2 / R2 | Page up/down |
+| `X` | Unlock the selected trophy |
+| `L1 + ○` | Unlock all (one at a time in order-file order; shows the **current trophy ID**, name, progress bar, and real-time countdown in seconds; press again while running to stop) |
+| `△` | Refresh unlock status |
+| `□` | Switch trophy set (collection games with multiple NPCOMMIDs in the package only) |
+| `○` | **No longer exits the program**; pressing it alone shows a message, while the completion screen still lets you return to the list |
 
-> **关闭应用**：按 **PS 键 → 关闭应用程序**。PS4 的 big app 自己从 `main` 返回会被
-> 内核当成异常终止（弹 CE-34878-0），所以界面是常驻的，程序绝不主动 return；
-> 启动失败时才会调 `sceSystemServiceKillApp(appid, -1, 0, 0)`（不生成崩溃报告）自行关闭。
+> **Close the application**: press **PS button → Close Application**. When a PS4 big app
+> returns from `main` by itself, the kernel treats it as an abnormal termination (CE-34878-0).
+> The UI therefore stays resident and the program never returns on its own; only startup failures
+> call `sceSystemServiceKillApp(appid, -1, 0, 0)` to close without generating a crash report.
 
-### 解锁顺序表
+### Unlock order file
 
-PkgStudio 右键游戏 →「解锁顺序表」，改完生成 PKG，表会随包写进 `/app0/trophy_order.csv`。
-一行一个（**延迟单位是秒**）：
+In PkgStudio, right-click a game → "Unlock Order", edit the file, then generate the PKG. The file
+is included at `/app0/trophy_order.csv`. Use one entry per line (**delay is in seconds**):
 
 ```
-1,2      # 奖杯ID,延迟秒
+1,2      # Trophy ID, delay in seconds
 2,2
-0,5      # 0 号通常是白金，放最后（实测全收集后系统也会自动授予白金，可不写）
+0,5      # Trophy 0 is usually Platinum; put it last (the system may award it automatically after all others are earned, so it can be omitted)
 ```
 
-- **没有这个文件**：按奖杯 ID 顺序逐个解锁，默认每个间隔 1 秒，0 号白金自动放最后
-- **有这个文件**：按文件顺序解锁，每个之后等对应**秒数**；已解锁的自动跳过。
-  不写延迟默认 1 秒，上限 600 秒。计时用系统单调时钟，1 秒就是真实的 1 秒
-- **中途退出**：下次启动会跳过已解锁的，从第一个未解锁的立即开始，然后按延迟继续
-- 界面字体 `font.ttf` 会一起打进 PKG，中文奖杯名可正常显示
+- **File absent**: unlock by trophy ID, one at a time, with a default 1-second interval; Platinum trophy 0 is automatically moved to the end.
+- **File present**: unlock in file order, waiting the specified **number of seconds** after each one; already unlocked trophies are skipped.
+  If no delay is specified, the default is 1 second; the maximum is 600 seconds. Timing uses the system monotonic clock, so 1 second is a real second.
+- **Interrupted**: on the next launch, already unlocked trophies are skipped; unlocking starts immediately from the first locked trophy, then continues with the specified delays.
+- The UI font `font.ttf` is included in the PKG so non-English trophy names display correctly.
 
-### 合集类游戏（一个包多个奖杯集）
+### Collection games (multiple trophy sets in one package)
 
-《Uncharted: The Nathan Drake Collection》（CUSA01399）这类合集，`npbind.dat`
-里挂的不是 1 个而是多个独立 `NPCOMMID`（该作是 `NPWR09798_00` / `NPWR09799_00` /
-`NPWR09801_00`）：每块 384B，块内 `+16` 是 **NP Service Label**（ASCII 数字）。
-`sceNpTrophyCreateContext` 的第 3 个参数就是它 —— 写死 `0` 时，只有 label
-`1/2/3` 的合集会稳定返回 `0x80551626`（请求了不存在的 label）。
+Collection games such as *Uncharted: The Nathan Drake Collection* (CUSA01399) have multiple
+independent `NPCOMMID`s in `npbind.dat` rather than one (`NPWR09798_00` / `NPWR09799_00` /
+`NPWR09801_00` for this title). Each block is 384 bytes; `+16` in the block is the
+**NP Service Label** (an ASCII digit). This is the third argument to `sceNpTrophyCreateContext`.
+Hard-coding it to `0` causes collections with labels `1/2/3` to consistently return
+`0x80551626` (a nonexistent label was requested).
 
-`npbind.dat` 是受保护的系统文件：gp4 会把它打进 `sce_sys/`，系统 trophy 服务能读，
-但 big app 运行时 `open("/app0/sce_sys/npbind.dat")` 会失败。因此 PkgStudio 在打包时
-就把解析结果写成 app0 根目录的 `/app0/games.csv`（每行 `label,label_ascii,NPCOMMID`），
-解锁器读它、默认注册第一作。清单读不到时，启动阶段会依次探测 label `0..5` 及对应
-ASCII 值兜底，并把 `open` 的真实错误码写进日志。
+`npbind.dat` is a protected system file: gp4 places it in `sce_sys/` where the system trophy
+service can read it, but a big app cannot open `/app0/sce_sys/npbind.dat` at runtime. PkgStudio
+therefore writes the parsed result to `/app0/games.csv` in the root of app0 during packaging
+(one `label,label_ascii,NPCOMMID` entry per line). The unlocker reads it and registers the first
+game by default. If the manifest cannot be read, startup probes labels `0..5` and their
+corresponding ASCII values as a fallback, and logs the actual `open` error code.
 
-**打包规则**：`npbind` 里有多个 `NPCOMMID` 时，会自动**不打包** `trophy00.trp`。
-主机上只有一个 `TROPHY.TRP`（取的是第一个 commid 的），带进包也只覆盖第一个奖杯集，
-其余 commid 没有定义，实测会让应用起不到 `main`（CUSA06133 火影三部曲就是这样）。
-不打包 TRP 后，三个奖杯集都走主机 `/user/trophy/conf/` 里各自的定义，
-和已验证可用的 CUSA01399 一致。
+**Packaging rule**: when `npbind` contains multiple `NPCOMMID`s, `trophy00.trp` is automatically
+**omitted**. The console has only one `TROPHY.TRP` (taken from the first commid); including it in
+the package would only cover the first trophy set, leaving the other commids undefined. Testing
+showed this can prevent the application from reaching `main` (as with the Naruto trilogy,
+CUSA06133). Without the TRP, all three trophy sets use their respective definitions on the
+console in `/user/trophy/conf/`, as verified with CUSA01399.
 
-按 `□` 打开「选择奖杯集」面板，↑/↓ 选、X 确认，会切换 context、重数奖杯并刷新列表。
-每个奖杯集只在**第一次**选中时创建并注册 context，之后切换直接复用那对句柄 ——
-PS4 对同一个 NP Service Label 只允许存在一个 context，重复 `CreateContext` 会返回
-`0x80551613`（实测 1→2→3 之后再切回 1 必失败）。也正因如此，不会启动时就把所有
-奖杯集注册一遍，避免在奖杯库留空记录。列表顶部会显示当前是第几个奖杯集及其 NPCOMMID。
+Press `□` to open the "Select Trophy Set" panel; use ↑/↓ to select and X to confirm. The context
+is switched, trophies are recounted, and the list is refreshed.
+Each trophy set's context is created and registered only the **first** time it is selected;
+subsequent switches reuse that pair of handles. The PS4 allows only one context per NP Service
+Label; repeating `CreateContext` returns `0x80551613` (testing showed switching 1→2→3 and then
+back to 1 fails). For this reason, all trophy sets are not registered at startup, avoiding empty
+records in the trophy database. The top of the list shows the current set number and its NPCOMMID.
 
-> 某个奖杯集如果从没在主机上启动过对应作品，可能还没进系统奖杯库，切换会报
-> 注册错误；先在主机运行一次该作品再试。
+> If a game corresponding to a trophy set has never been launched on the console, the set may not
+> yet exist in the system trophy database, and switching to it can fail during registration.
+> Launch that game on the console once, then try again.
 
-**界面字体**：`unlocker-app/assets/font.ttf` 为思源黑体 SC 的 TTF 版本。
-OTF→TTF 转换时曾丢掉箭头与几何符号区，现已把 `↑ ↓ → ○ △ □` 等字形从原 OTF
-轮廓转回 glyf 补入，UI 按键提示可正常显示。
+**UI font**: `unlocker-app/assets/font.ttf` is the Source Han Sans SC TTF version.
+The OTF-to-TTF conversion originally dropped the arrows and geometric symbols; the outlines for
+glyphs such as `↑ ↓ → ○ △ □` have since been converted back into glyf and restored, so the UI
+button hints display correctly.
 
-### PKG 显示名与图标
+### PKG display name and icon
 
-- **显示名**：`奖杯：<游戏名>`。以模板 `CONTENTS.zip` 里那份已验证可打包的
-  `param.sfo`（`APP_VER=01.00` / `CATEGORY=gd`）作基底，只等长替换 `TITLE_ID` /
-  `CONTENT_ID` 并写入 `TITLE`，不重建 SFO 表结构（避免 CE-34629）。
-  这样装过补丁的游戏（补丁版 SFO 的 `APP_VER` 不是 `01.00`）也不会被
-  `img_create` 以 `unexpected Application Version` 拒绝。标题空间不够时按 UTF-8
-  字符边界裁剪，不会出现半个汉字。
-- **图标**：用游戏自己的 `icon0.png` 作底图，中间叠透明奖杯图标（`template/icon1.png`），
-  输出 512×512 不带 alpha 的 PNG。本地 PKG 直接从条目表取 `ICON0_PNG`；FTP 导入则在打包时
-  按 `/user/appmeta/<TITLE_ID>/icon0.png`、`/user/appmeta/external/<TITLE_ID>/icon0.png`、
-  `/mnt/ext0|ext1|usb0|usb1/user/appmeta[/external]/<TITLE_ID>/icon0.png` 依次找
-  （`appmeta` 里只有 `npbind/nptitle`，图标不在那儿）；全都没有（光盘版 / 从未启动过）时退回模板图标
+- **Display name**: `Trophy: <game name>`. The base is the verified, packageable `param.sfo` from
+  the template's `CONTENTS.zip` (`APP_VER=01.00` / `CATEGORY=gd`); only equal-length
+  `TITLE_ID` / `CONTENT_ID` replacements and a `TITLE` write are made. The SFO table structure is
+  not rebuilt (avoids CE-34629). This also prevents `img_create` from rejecting games with
+  installed patches (`APP_VER` in the patch SFO is not `01.00`) with
+  `unexpected Application Version`. If the title exceeds the available space, it is truncated at
+  a UTF-8 character boundary, never splitting a character.
+- **Icon**: the game's own `icon0.png` is used as the background, with a transparent trophy icon
+  (`template/icon1.png`) overlaid in the center. The output is a 512×512 PNG without alpha.
+  For local PKGs, `ICON0_PNG` is read from the package entry table. For FTP imports, packaging
+  searches `/user/appmeta/<TITLE_ID>/icon0.png`,
+  `/user/appmeta/external/<TITLE_ID>/icon0.png`, then
+  `/mnt/ext0|ext1|usb0|usb1/user/appmeta[/external]/<TITLE_ID>/icon0.png`
+  (the `appmeta` directory only contains `npbind/nptitle`, not icons). If none is found (disc
+  version / never launched), the template icon is used instead.
 
-## `trophy-unlocker-patch/` —— 给上游 TrophyUnlocker 的补丁（历史方案）
+## `trophy-unlocker-patch/` — Patch for the upstream TrophyUnlocker (legacy approach)
 
-原工具 `newpkgid` 硬编码成 `XDPX30000_00`，所有 Unlocker 抢同一个 Title ID，装第二个就把
-第一个顶掉。补丁改成按游戏 Title ID 派生唯一的 `XDPX#####`，多个可以共存。
+The original tool hard-coded `newpkgid` to `XDPX30000_00`, causing all Unlockers to share a Title
+ID; installing a second one replaced the first. The patch derives a unique `XDPX#####` from the
+game's Title ID so multiple packages can coexist.
 
 ```bat
 git clone https://github.com/xXxTheDarkprogramerxXx/PS4_Tools.git
@@ -148,51 +174,51 @@ cd PS4_Tools
 build.bat  D:\PS4_Tools
 ```
 
-也可以直接在 GitHub 上打包：`build windows tool` 这个 workflow 会在
-`windows-latest` 上克隆上游仓库、打补丁、用 MSBuild 编译，产物是
-artifact **TrophyUnlocker**（整个 `bin\Release` 目录，含运行时依赖 DLL）。
+You can also build directly on GitHub: the `build windows tool` workflow clones the upstream
+repository on `windows-latest`, applies the patch, builds with MSBuild, and publishes the
+**TrophyUnlocker** artifact (the entire `bin\Release` directory, including runtime DLL dependencies).
 
-补丁要点：
+Patch highlights:
 
-1. **唯一 Title ID** —— 每个游戏派生 `XDPX#####`，多个 Unlocker 可共存
-2. **文件名保留非英文** —— 原实现只允许 `0-9A-Za-z`，中日韩标题会被剥空成 `\.pkg`
-3. **修正 csproj 引用** —— 上游仓库源码不完整（缺 `PS4_Tools.csproj` 工程、
-   `PARAM.SFO` 的 `HintPath` 是作者本机绝对路径），`apply-patch.ps1 -ReferenceDir`
-   改指向 `TrophyUnlocker\bin\Release` 里的预编译 DLL
-4. **FTP 端口 1337 → 2121**，扫描目录扩到 `appmeta` 全部位置并写详细日志
-5. **SFO 标题按 UTF-8 重写**（`SfoUtil.cs`）—— 默认关闭（实测重写会让 PS4 拒装 CE-34629）
+1. **Unique Title ID** — derives `XDPX#####` for each game so multiple Unlockers can coexist.
+2. **Preserve non-English filenames** — the original allowed only `0-9A-Za-z`, stripping CJK titles to an empty name and producing `\.pkg`.
+3. **Fix csproj references** — upstream source is incomplete (missing `PS4_Tools.csproj`; the `PARAM.SFO` `HintPath` is an absolute path on the author's machine). `apply-patch.ps1 -ReferenceDir` instead points to the prebuilt DLLs in `TrophyUnlocker\bin\Release`.
+4. **FTP port 1337 → 2121**; expand scanned directories to all `appmeta` locations and add detailed logs.
+5. **Rewrite SFO titles as UTF-8** (`SfoUtil.cs`) — disabled by default (testing showed rewriting makes the PS4 reject packages with CE-34629).
 
-## 目录结构
+## Directory structure
 
-| 目录 | 内容 |
+| Directory | Contents |
 |---|---|
-| `pkg-studio/` | 主工具（WinForms / C#） |
-| `unlocker-app/` | 解锁器本体（C，OpenOrbis 工具链，随 PKG 分发） |
-| `trophy-unlocker-patch/` | 给上游 PS4_Tools TrophyUnlocker 的补丁（历史方案） |
-| `ps4-trophy-plugin/` | 早期 GoldHEN 插件方案（已弃用，仅保留源码） |
+| `pkg-studio/` | Main tool (WinForms / C#) |
+| `unlocker-app/` | Unlocker application (C, OpenOrbis toolchain, distributed in the PKG) |
+| `trophy-unlocker-patch/` | Patch for upstream PS4_Tools TrophyUnlocker (legacy approach) |
+| `ps4-trophy-plugin/` | Early GoldHEN plugin approach (deprecated; source retained only) |
 
-## 致谢与引用
+## Acknowledgments and references
 
-本项目的实现建立在这些优秀项目与研究成果之上，向原作者致谢：
+This project builds on the following excellent projects and research; our thanks to the original authors:
 
-- **[PS4_Tools](https://github.com/xXxTheDarkprogramerxXx/PS4_Tools)**
+- **[PS4_Tools](https://github.com/xXxTheDarkprogramerxXx)**
   by [xXxTheDarkprogramerxXx](https://github.com/xXxTheDarkprogramerxXx)
-  —— `trophy-unlocker-patch` 的补丁对象（TrophyUnlocker 即出自该项目）；
-  其 `TrophyUnlocker/Resources`（`CONTENTS.zip`、`.gp4` 工程、`orbis-pub-cmd.exe`）
-  是本工具打包模板的来源，随 Release 的完整包一并提供；仓库源码本身不含这些文件。
+  — the target of the `trophy-unlocker-patch` (TrophyUnlocker comes from this project);
+  `TrophyUnlocker/Resources` (`CONTENTS.zip`, the `.gp4` project, `orbis-pub-cmd.exe`) supplies
+  this tool's packaging template and is included in the complete Release package, but not in the repository source.
 - **[OpenOrbis PS4 Toolchain](https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain)**
-  —— `unlocker-app` 的编译工具链（clang/lld 交叉编译、`create-fself` 生成 SCE ELF、
-  官方 stub 链接方式）。
-- **[GoldHEN](https://github.com/alfhen/GoldHEN)**（SiSTRo 及项目贡献者）
-  —— 提供内置 FTP（端口 2121）与 fPKG 安装运行环境。
-- **PS4 homebrew 社区** —— SCE ELF / SELF 格式、`libSceNpTrophy`、param.sfo 结构、
-  奖杯数据存储布局等公开研究成果，是本项目所有关键判断的依据。
-- **[思源黑体 Source Han Sans](https://github.com/adobe-fonts/source-han-sans)**
-  （Adobe 与 Google 联合开发，SIL Open Font License 1.1）—— 解锁器界面中文字体
-  （仓库内为 SC Bold，`unlocker-app/assets/font.ttf`，经 FreeType 渲染）。
-  简繁全覆盖，可自由再分发。
+  — build toolchain for `unlocker-app` (clang/lld cross-compilation, `create-fself` for SCE ELF
+  generation, and the official stub linking method).
+- **[GoldHEN](https://github.com/alfhen/GoldHEN)** (SiSTRo and project contributors)
+  — provides built-in FTP (port 2121) and the fPKG installation/runtime environment.
+- **PS4 homebrew community** — public research on SCE ELF / SELF formats, `libSceNpTrophy`,
+  `param.sfo` structure, trophy data storage layout, and related topics underpins all key
+  decisions in this project.
+- **[Source Han Sans](https://github.com/adobe-fonts/source-han-sans)**
+  (developed jointly by Adobe and Google under the SIL Open Font License 1.1) — the font used
+  in the unlocker UI (`unlocker-app/assets/font.ttf` contains SC Bold, rendered by FreeType).
+  Supports both Simplified and Traditional Chinese and can be freely redistributed.
 
 ## License
 
-MIT，见 [LICENSE](LICENSE)。其中引用/衍生自上游项目的组件遵循其原许可证；
-`orbis-pub-cmd` 等 Sony SDK 工具仅随 Release 的完整包提供，不在本仓库源码范围内。
+MIT; see [LICENSE](LICENSE). Components quoted or derived from upstream projects follow their
+original licenses. Sony SDK tools such as `orbis-pub-cmd` are included only in the complete
+Release package and are not part of this repository's source.

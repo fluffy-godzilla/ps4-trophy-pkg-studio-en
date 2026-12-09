@@ -1,24 +1,27 @@
-// 故意不写 namespace：挂在全局命名空间，Form1.cs 里任何 namespace 都能直接引用，
-// 也就不用去猜原项目的命名空间叫什么。
+// Intentionally has no namespace: it is in the global namespace, so Form1.cs can reference it
+// from any namespace without needing to know the original project's namespace.
 using System;
 
 /// <summary>
-/// 原工具把 newpkgid 硬编码成 XDPX30000_00，导致所有 Unlocker 抢同一个 Title ID，
-/// 装第二个就把第一个顶掉。这里按游戏 Title ID 派生出稳定的唯一 Title ID。
+/// The original tool hard-coded newpkgid as XDPX30000_00, causing all Unlockers to share a
+/// Title ID; installing a second replaced the first. Derive a stable unique Title ID from
+/// the game's Title ID instead.
 ///
-/// 输出必须满足两个约束：
-///   1. 9 个字符（XXXX#####），param.sfo 的 TITLE_ID 定长 9；
-///   2. 带 _00 后 12 字节，和 nptitle.dat 里的 "TITLEID_00" 等长，ReplaceBytes 才能原地替换。
+/// Output must satisfy two constraints:
+///   1. 9 characters (XXXX#####), because TITLE_ID in param.sfo has a fixed length of 9.
+///   2. 12 bytes with the _00 suffix, matching "TITLEID_00" in nptitle.dat so ReplaceBytes
+///      can replace it in place.
 /// </summary>
 internal static class TitleIdUtil
 {
     private const string Prefix = "XDPX";
 
-    /// <summary>给某个游戏分配唯一 Title ID（9 字符，无 _00）。</summary>
+    /// <summary>Assigns a unique Title ID to a game (9 characters, without _00).</summary>
     public static string ForGame(string gameTitleId)
     {
-        // 排查用：exe 同目录放 unlocker.ini，写 titleid=XDPX30000 就强制用这一版，
-        // 等价于回到原工具"所有 Unlocker 共用一个 ID"的行为，方便二分定位。
+        // For diagnostics: add unlocker.ini beside the exe with titleid=XDPX30000 to force this
+        // value, equivalent to the original behavior where all Unlockers shared one ID, which
+        // helps narrow down issues.
         string forced = ReadTitleIdOverride();
         if (!string.IsNullOrEmpty(forced))
             return forced;
@@ -26,7 +29,7 @@ internal static class TitleIdUtil
         if (string.IsNullOrEmpty(gameTitleId))
             return Prefix + "30000";
 
-        // FNV-1a 32bit：同一个游戏每次算出同一个值，方便复现和排查
+        // FNV-1a 32-bit: the same game always produces the same value for reproducibility and diagnosis.
         uint h = 2166136261u;
         foreach (char c in gameTitleId.ToUpperInvariant())
         {
@@ -34,7 +37,7 @@ internal static class TitleIdUtil
             h *= 16777619u;
         }
 
-        uint n = h % 100000u;                  // 00000-99999，5 位十进制
+        uint n = h % 100000u;                  // 00000-99999, five decimal digits.
         return Prefix + n.ToString("D5");
     }
 
@@ -65,24 +68,25 @@ internal static class TitleIdUtil
         }
         catch
         {
-            // 读不到就当没配置
+            // Treat a read failure as if no value was configured.
         }
         return null;
     }
 
-    /// <summary>带 _00 后缀的版本，写 nptitle.dat 用。</summary>
+    /// <summary>Version with the _00 suffix, used when writing nptitle.dat.</summary>
     public static string ForGameNpTitle(string gameTitleId)
     {
         return ForGame(gameTitleId) + "_00";
     }
 
     /// <summary>
-    /// pkg 文件名用的安全名：只保留 ASCII 字母数字、空格、- 和 _。
+    /// Safe name for pkg filenames: keeps only ASCII letters/digits, spaces, hyphens, and underscores.
     ///
-    /// 为什么不用 Unicode：显示名走 param.sfo 的 TITLE（UTF-8，XMB 里正确），
-    /// 而文件名要经过 Windows 文件系统、exFAT U 盘、PS4 的安装器三道手。
-    /// 中文/日文文件名在最后一步可能被拒，表现为"无法安装"却又没有具体原因。
-    /// 所以文件名一律 ASCII，且带上 Title ID 保证唯一、可回溯。
+    /// Why Unicode is not used: the display name is stored in param.sfo TITLE (UTF-8 and correct
+    /// in XMB), while filenames pass through the Windows filesystem, exFAT USB drive, and PS4
+    /// installer. A non-ASCII filename may be rejected at the last step with an unhelpful
+    /// "cannot install" message. Filenames are therefore ASCII and include the Title ID for
+    /// uniqueness and traceability.
     /// </summary>
     public static string SafePkgName(string title, string titleId)
     {

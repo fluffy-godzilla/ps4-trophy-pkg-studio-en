@@ -5,12 +5,12 @@ using System.Text;
 namespace PkgStudio
 {
     /// <summary>
-    /// param.sfo 读取与"等长就地替换"。
+    /// Reads param.sfo and performs "equal-length in-place replacement".
     ///
-    /// 只做等长替换，不重建任何表结构 —— 之前尝试整体重写 param.sfo，
-    /// 结果 PS4 直接拒绝安装（CE-34629）。TITLE_ID 是 9 字符、CONTENT_ID
-    /// 里嵌的也是这 9 字符，长度天然一致，改成同长度就可能原地改写，
-    /// 文件大小、偏移、对齐全都不变。
+    /// Only equal-length replacements are performed; no table structures are rebuilt. A previous
+    /// attempt to rewrite param.sfo entirely caused the PS4 to reject the installation (CE-34629).
+    /// TITLE_ID is 9 characters, and the same 9 characters are embedded in CONTENT_ID, so an
+    /// equal-length replacement can be made in place without changing file size, offsets, or alignment.
     /// </summary>
     internal static class Sfo
     {
@@ -26,24 +26,24 @@ namespace PkgStudio
         public static List<Field> Parse(byte[] buf)
         {
             if (buf == null || buf.Length < 20)
-                throw new Exception("SFO 太小");
+                throw new Exception("SFO is too small");
 
             if (BitConverter.ToUInt32(buf, 0) != Magic)
-                throw new Exception("不是 param.sfo（magic 不对）");
+                throw new Exception("Not a param.sfo file (incorrect magic)");
 
             uint keyStart = BitConverter.ToUInt32(buf, 8);
             uint dataStart = BitConverter.ToUInt32(buf, 12);
             uint count = BitConverter.ToUInt32(buf, 16);
 
             if (count > 512 || keyStart >= buf.Length || dataStart > buf.Length)
-                throw new Exception("SFO 头部异常");
+                throw new Exception("Invalid SFO header");
 
             List<Field> list = new List<Field>();
             for (int i = 0; i < count; i++)
             {
                 int e = 20 + i * 16;
                 if (e + 16 > buf.Length)
-                    throw new Exception("SFO 条目越界");
+                    throw new Exception("SFO entry out of bounds");
 
                 ushort ko = BitConverter.ToUInt16(buf, e);
                 uint len = BitConverter.ToUInt32(buf, e + 4);
@@ -51,7 +51,7 @@ namespace PkgStudio
 
                 int kp = (int)(keyStart + ko);
                 if (kp < 0 || kp >= buf.Length)
-                    throw new Exception("SFO key 越界");
+                    throw new Exception("SFO key out of bounds");
 
                 int ke = kp;
                 while (ke < buf.Length && buf[ke] != 0)
@@ -59,7 +59,7 @@ namespace PkgStudio
 
                 long dp = (long)dataStart + dOff;
                 if (dp + len > buf.Length)
-                    throw new Exception("SFO 值越界");
+                    throw new Exception("SFO value out of bounds");
 
                 Field f = new Field();
                 f.Key = Encoding.ASCII.GetString(buf, kp, ke - kp);
@@ -85,11 +85,11 @@ namespace PkgStudio
             return null;
         }
 
-        /// <summary>等长就地替换字段值里的一段文本，不动结构、不改文件大小。</summary>
+        /// <summary>Replaces part of a field value in place with equal-length text, without changing structure or file size.</summary>
         public static void ReplaceInPlace(byte[] buf, string key, string oldText, string newText)
         {
             if (oldText == null || newText == null || oldText.Length != newText.Length)
-                throw new Exception("等长替换要求新旧文本长度一致");
+                throw new Exception("Equal-length replacement requires old and new text to have the same length");
 
             foreach (Field f in Parse(buf))
             {
@@ -99,33 +99,34 @@ namespace PkgStudio
                 string cur = Encoding.UTF8.GetString(buf, f.DataOffset, f.Len);
                 int idx = cur.IndexOf(oldText, StringComparison.Ordinal);
                 if (idx < 0)
-                    throw new Exception("字段 " + key + " 里找不到 " + oldText);
+                    throw new Exception("Could not find " + oldText + " in field " + key);
 
                 byte[] nb = Encoding.UTF8.GetBytes(newText);
                 if (f.DataOffset + idx + nb.Length > buf.Length)
-                    throw new Exception("替换越界");
+                    throw new Exception("Replacement is out of bounds");
 
                 Buffer.BlockCopy(nb, 0, buf, f.DataOffset + idx, nb.Length);
                 return;
             }
-            throw new Exception("找不到字段 " + key);
+            throw new Exception("Field not found: " + key);
         }
 
         /// <summary>
-        /// 把某个 UTF-8 字符串字段整体换成新值：只写数据区 + 更新 used_len，
-        /// 不动 key 表、不重建结构、不改文件大小。放不下时按 UTF-8 字符边界裁剪。
-        /// 和 PrefixTitles 用的是同一套写法，已验证 PS4 可以正常安装。
+        /// Replaces a UTF-8 string field with a new value: writes only the data area and updates
+        /// used_len, without changing the key table, rebuilding the structure, or changing the
+        /// file size. If the value does not fit, truncates at UTF-8 character boundaries.
+        /// Uses the same approach as PrefixTitles; verified to install correctly on PS4.
         /// </summary>
         public static void SetString(byte[] buf, string key, string value)
         {
             if (buf == null || buf.Length < 20 || key == null || value == null)
-                throw new Exception("SetString 参数不合法");
+                throw new Exception("Invalid SetString arguments");
 
             uint keyStart = BitConverter.ToUInt32(buf, 8);
             uint dataStart = BitConverter.ToUInt32(buf, 12);
             uint count = BitConverter.ToUInt32(buf, 16);
             if (count > 512)
-                throw new Exception("SFO 条目数异常");
+                throw new Exception("Invalid SFO entry count");
 
             for (int i = 0; i < count; i++)
             {
@@ -134,7 +135,7 @@ namespace PkgStudio
                     break;
 
                 ushort fmt = BitConverter.ToUInt16(buf, e + 2);
-                if (fmt != 0x0204)                 // 只处理 UTF-8 字符串字段
+                if (fmt != 0x0204)                 // UTF-8 string fields only.
                     continue;
 
                 ushort ko = BitConverter.ToUInt16(buf, e);
@@ -154,7 +155,7 @@ namespace PkgStudio
                     continue;
 
                 StringBuilder sb = new StringBuilder();
-                int usedBytes = 1;                 // 结尾的 NUL
+                int usedBytes = 1;                 // Trailing NUL.
                 foreach (char ch in value)
                 {
                     int cb = Encoding.UTF8.GetByteCount(ch.ToString());
@@ -171,15 +172,16 @@ namespace PkgStudio
                 Buffer.BlockCopy(ul, 0, buf, e + 4, 4);
                 return;
             }
-            throw new Exception("找不到字符串字段 " + key);
+            throw new Exception("String field not found: " + key);
         }
 
         /// <summary>
-        /// 给所有显示名称字段（TITLE / STITLE / 各语言的 TITLE_xx）就地加前缀。
+        /// Adds a prefix in place to all display-name fields (TITLE / STITLE / localized TITLE_xx fields).
         ///
-        /// 只写数据区 + 更新 used_len，**不动 key 表、不重建结构、不改文件大小**：
-        /// 之前整体重写 param.sfo 会导致 PS4 拒绝安装（CE-34629）。
-        /// 放不下时按 UTF-8 字符边界裁剪原名称，保证不会写出半个汉字。
+        /// Writes only the data area and updates used_len; **does not change the key table,
+        /// rebuild the structure, or change the file size**. Rewriting param.sfo entirely caused
+        /// the PS4 to reject installations (CE-34629). If the value does not fit, truncates the
+        /// original name at UTF-8 character boundaries to avoid splitting a character.
         /// </summary>
         public static int PrefixTitles(byte[] buf, string prefix)
         {
@@ -200,7 +202,7 @@ namespace PkgStudio
                     break;
 
                 ushort fmt = BitConverter.ToUInt16(buf, e + 2);
-                if (fmt != 0x0204)                 // 只动 UTF-8 字符串字段
+                if (fmt != 0x0204)                 // Modify UTF-8 string fields only.
                     continue;
 
                 ushort ko = BitConverter.ToUInt16(buf, e);
@@ -225,15 +227,15 @@ namespace PkgStudio
                     n--;
                 string cur = n > 0 ? Encoding.UTF8.GetString(buf, (int)dp, n) : "";
 
-                // 已经带前缀（从旧解锁器提取的 sfo 会是「奖杯：XXX」）就跳过，
-                // 避免再出一包变成「奖杯：奖杯：XXX」
+                // Skip values that already have the prefix (SFOs extracted from legacy unlockers
+                // may contain "Trophy: XXX") to avoid generating "Trophy: Trophy: XXX".
                 if (cur.StartsWith(prefix, StringComparison.Ordinal))
                     continue;
 
                 byte[] nb = Encoding.UTF8.GetBytes(prefix + cur + "\0");
                 if (nb.Length > max)
                 {
-                    // 前缀本身放不下就跳过这个字段（STITLE 有时只有几十字节）
+                    // If the prefix itself does not fit, skip this field (STITLE can be only a few dozen bytes).
                     int pbytes = Encoding.UTF8.GetByteCount(prefix);
                     if (pbytes + 1 > max)
                         continue;
@@ -270,11 +272,11 @@ namespace PkgStudio
                 || key.StartsWith("STITLE_", StringComparison.Ordinal);
         }
 
-        /// <summary>二进制里按字节串等长替换（nptitle.dat 用）。</summary>
+        /// <summary>Replaces an equal-length byte sequence in binary data (used for nptitle.dat).</summary>
         public static byte[] ReplaceBytes(byte[] data, byte[] oldBytes, byte[] newBytes)
         {
             if (oldBytes.Length != newBytes.Length)
-                throw new Exception("nptitle 替换要求长度一致");
+                throw new Exception("nptitle replacement requires equal lengths");
 
             for (int i = 0; i + oldBytes.Length <= data.Length; i++)
             {
@@ -290,7 +292,7 @@ namespace PkgStudio
                 Buffer.BlockCopy(newBytes, 0, outBuf, i, newBytes.Length);
                 return outBuf;
             }
-            throw new Exception("nptitle.dat 里找不到原 Title ID");
+            throw new Exception("Original Title ID not found in nptitle.dat");
         }
     }
 }

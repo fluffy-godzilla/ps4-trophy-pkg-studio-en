@@ -1,124 +1,196 @@
-# 更新日志
+# Changelog
 
-本文件同时是 GitHub Release 的更新说明来源：发布 `v*` 标签时，工作流会取对应章节作为 Release 正文。
+This file is also the source of GitHub Release notes: when a `v*` tag is published, the workflow
+uses the corresponding section as the Release body.
 
 ## [v1.0.8] - 2026-11-26
 
-本次主打**连接解锁**：主界面蓝色按钮，直连 PS4 的 GoldHEN FTP（端口 2121），
-直接给奖杯写自定义解锁时间戳——不需要打包 PKG、不需要调主机时钟、不需要碰加密的 `trophy.img`。
+This release focuses on **connected unlocking**: a blue button on the main screen connects
+directly to the PS4 GoldHEN FTP (port 2121) and writes custom unlock timestamps to trophies.
+No PKG packaging, console clock adjustment, or access to the encrypted `trophy.img` is required.
 
-### 连接解锁
-- 界面改成三栏：左栏列出 FTP 扫到的全部奖杯集（名称 + 进度），中间是奖杯明细，右侧是时间编辑。
-- 手动填本机日期时间（写入自动转 UTC），或导入 CSV（`ID,YYYY-MM-DD HH:mm:ss`，表头自动跳过）。
-- 新增「已解锁不覆盖时间」开关，**默认开启**：主机上已经解锁的奖杯保留原有时间，不被覆盖。
-  单杯应用、CSV 导入、写入三处都遵守，判断依据是写入那一刻主机的真实状态；
-  原本已解锁的行用浅蓝底色标出。要给这些杯改时间，取消勾选即可。
-- 白金杯默认跳过（全收集后系统自动授予），勾选后可强制写入。
+### Connected unlocking
+- The UI now has three columns: all trophy sets found over FTP (name + progress) on the left,
+  trophy details in the middle, and time editing on the right.
+- Enter local date and time manually (automatically converted to UTC when written), or import a
+  CSV (`ID,YYYY-MM-DD HH:mm:ss`; the header row is skipped automatically).
+- Added a "Do not overwrite time for already unlocked trophies" option, **enabled by default**:
+  trophies already unlocked on the console keep their existing timestamps.
+  The option is honored when applying to a single trophy, importing a CSV, and writing; the
+  console's actual state at the time of writing is used. Already-unlocked rows are highlighted
+  light blue. Uncheck the option to change their timestamps.
+- Platinum trophies are skipped by default (the system awards them automatically after all other
+  trophies are earned); check the option to force a write.
 
-### 安全边界
-- 只改 `tbl_trophy_flag` 的 `unlocked` / 两个时间字段 + `tbl_trophy_title` 的进度统计，
-  **绝不动 revision / 游戏名 / 身份摘要**（实测改了会被服务判定不符、整体重建为 0）。
-- 写入前自动备份到主机 `/data/trophy_bak/trophy_local_<NPWR>_<时间>.db`，
-  不再往奖杯库目录里堆 `.bak` 文件，日后一次性删掉整个目录即可回滚。
-- 写入前检查 `data/<NPWR>/trophy.img` 是否存在，对没初始化过奖杯数据的游戏直接拒绝写入。
-- 全局异常兜底：未处理异常写进 `%TEMP%\pkgstudio-crash.log` 并弹窗，不再静默闪退。
+### Safety boundaries
+- Only `unlocked` / the two timestamp fields in `tbl_trophy_flag` and progress statistics in
+  `tbl_trophy_title` are modified. **Revision / game name / identity digest are never touched**
+  (testing showed that changing them causes the service to reject the data and rebuild the
+  entire database with progress set to 0).
+- Before writing, the database is backed up on the console to
+  `/data/trophy_bak/trophy_local_<NPWR>_<timestamp>.db`. Backups no longer accumulate as `.bak`
+  files in the trophy database directory; delete the whole backup directory later to roll back.
+- Before writing, checks that `data/<NPWR>/trophy.img` exists; writing is refused for games whose
+  trophy data has not been initialized.
+- Global exception handling: unhandled exceptions are written to `%TEMP%\pkgstudio-crash.log`
+  and shown in a dialog instead of silently crashing.
 
-### ⚠ 写完必须完整重启
-写完 db 后**完整重启 PS4（关机再开，不要待机）**，重启前**不要启动这个游戏、也不要先开奖杯应用**。
-游戏启动会按 `trophy.img` 的旧状态重建奖杯数据，把刚写的解锁一并清回 0。
-实测：写完进游戏找奖杯，67 秒内进度被清回 0%；同样一份写入 + 完整重启则稳定保持 100%。
+### ⚠ A full reboot is required after writing
+After writing the database, **fully restart the PS4 (shut down and power on; do not use Rest Mode)**.
+Before restarting, **do not launch the game or open the trophy application**.
+Launching the game rebuilds trophy data from the old state in `trophy.img`, clearing the new
+unlock state back to 0. Testing: after writing, entering the game to view trophies reset progress
+to 0% within 67 seconds; the same write followed by a full reboot consistently preserved 100%.
 
-### 修复
-- 修复 v1.0.7 点击「连接并读取」闪退：SQLite 打开改用直接 Windows 路径
-  （原先 `file:C:/...` 缺 `///`，被当成相对路径打不开，异常在 UI 回调里未捕获直接崩进程），
-  并给该回调加 try-catch。
+### Fixes
+- Fixed the crash when clicking "Connect and Read" in v1.0.7: SQLite now opens using a direct
+  Windows path (the previous `file:C:/...` lacked `///`, was treated as a relative path, and
+  failed to open; the exception was uncaught in the UI callback and crashed the process). Added
+  try-catch to that callback.
 
-### 按需读取大包（PKG 导入）
-- 导入 PKG 改为**只解析头部/条目表 + 读取所需的小条目**（param.sfo / nptitle / npbind / icon0 / trophyNN），
-  不再让上游 `Read_PKG` 为所有条目 `new byte[size]`——几十 GB 的游戏本体不再进内存，
-  也避开了 32 位条目 offset 导致靠后条目读不到的问题。
-- 加密条目沿用原版 key3 解密（RSA key seed + AES-CBC），只对目标条目做；
-  不支持的加密类型/异常包才退回原版全量读取。
-- 新增诊断入口：`PkgStudio.exe --probe <pkg路径> <结果文件>`，不启动界面，跑一遍读取并把结果写出，便于验证大包。
-- 实测 CUSA34390（GoW Ragnarök，96,191,381,504 字节 / 约 89.6 GiB）：按需读取 81 ms，
-  完整拿到 param 6336B、nptitle 160B、npbind 532B、trophy 3.7MB，无回退、无整包解压。
+### On-demand reading of large packages (PKG import)
+- PKG import now **parses only the header / entry table and reads the small entries it needs**
+  (`param.sfo` / `nptitle` / `npbind` / `icon0` / `trophyNN`). It no longer makes upstream
+  `Read_PKG` allocate `new byte[size]` for every entry, keeping game content that may be tens of
+  GB out of memory and avoiding failures to read later entries caused by 32-bit entry offsets.
+- Encrypted entries continue using the original key3 decryption (RSA key seed + AES-CBC), but
+  only target entries are processed. Unsupported encryption types or malformed packages fall
+  back to the original full read.
+- Added a diagnostic entry point: `PkgStudio.exe --probe <pkg path> <output file>` runs the read
+  without opening the UI and writes out the results for large-package verification.
+- Tested on CUSA34390 (GoW Ragnarök, 96,191,381,504 bytes / about 89.6 GiB): on-demand read took
+  81 ms and retrieved param 6336B, nptitle 160B, npbind 532B, and trophy 3.7MB, with no fallback
+  and no full-package extraction.
 
-### 奖杯文件不再限定 trophy00
-导入 PKG 时不再要求奖杯文件必须叫 `trophy00.trp`：实测《PROTOTYPE BIOHAZARD》(CUSA06545)
-只有 `trophy01.trp` / `trophy02.trp`，鬼泣合集、Uncharted Legacy 等也带多个 TRP，旧版只认
-`trophy00` 会把这类包判成缺件、丢掉已读到的 param/nptitle/npbind 转去走 orbis 解包而失败。
-现在按 `TROPHY__TROPHY<编号>_TRP` 前缀匹配任意编号、收集全部 TRP，主 TRP 取编号最小的；
-`trophy*.trp` 在解包路径里也改成通配。TRP 变为可选：包里没有 TRP 时自动走 no-trophy-trp
-（靠主机 `/user/trophy/conf/` 已有定义注册），和合集包的处理一致。
+### Trophy files no longer have to be named trophy00
+PKG imports no longer require a trophy file named `trophy00.trp`. Testing showed that
+*PROTOTYPE BIOHAZARD* (CUSA06545) contains only `trophy01.trp` / `trophy02.trp`; the Devil May Cry
+collection, Uncharted Legacy, and others also contain multiple TRPs. The old version recognized
+only `trophy00`, marked these packages incomplete, discarded the already-read param/nptitle/npbind,
+and then failed during Orbis extraction.
+The importer now matches any number using the `TROPHY__TROPHY<number>_TRP` prefix and collects all
+TRPs, using the lowest-numbered one as the main TRP. `trophy*.trp` is also used as a wildcard in
+the extraction path. TRP is now optional: when a package has none, it automatically uses
+no-trophy-trp (registering from the existing definitions in `/user/trophy/conf/` on the console),
+as with collection packages.
 
 ## [v1.0.6] - 2026-11-21
 
-奖杯列表右侧新增**奖杯种类**显示：白金 / 金 / 银 / 铜，按等级用不同颜色。
-等级来自 `OrbisNpTrophyDetails.Unk00`（OpenOrbis 头文件里没有命名字段，数值与奖杯库
-`tbl_trophy_flag.grade` 一致：1 白金、2 金、3 银、4 铜）；启动时把头 8 个奖杯的
-`Unk00 / Unk01` 原始值写进 `/data/trophy_unlocker.log`，方便核对字段位置。
+Added a **trophy grade** column to the right of the trophy list: Platinum / Gold / Silver / Bronze,
+with a different color for each grade.
+The grade comes from `OrbisNpTrophyDetails.Unk00` (the OpenOrbis headers do not name this field;
+its values match `tbl_trophy_flag.grade` in the trophy database: 1 Platinum, 2 Gold, 3 Silver,
+4 Bronze). At startup, the raw values of `Unk00 / Unk01` for the first 8 trophies are written to
+`/data/trophy_unlocker.log` to help verify the field offsets.
 
-另外放宽 0 号奖杯的限制：**只有确认它是白金（等级 = 1）时才禁止单独解锁、并在一键解锁里
-排到最后**；没有白金的游戏、以及**等级读取不到**（多为隐藏奖杯，解锁前不暴露等级，而隐藏
-奖杯不可能是白金）的情况，一律按普通奖杯处理 —— 可以直接按 X 解锁，也会按正常顺序进入
-一键解锁计划。若系统仍拒绝白金解锁（0x8055160d），会给出明确提示。
+Also relaxed the restriction on trophy 0: **it is only blocked from individual unlocking and
+moved to the end of one-click unlock when confirmed as Platinum (grade = 1)**. Games without a
+Platinum trophy, and cases where the **grade cannot be read** (usually hidden trophies, whose
+grade is not exposed before unlocking; hidden trophies cannot be Platinum), are treated as regular
+trophies. They can be unlocked directly with X and are included in the normal one-click unlock
+order. A clear message is shown if the system still rejects a Platinum unlock (`0x8055160d`).
 
 ## [v1.0.5] - 2026-11-20
 
-解锁器界面在奖杯名称下方增加**奖杯说明**：数据取自 `sceNpTrophyGetTrophyInfo` 的
-`TrophyDetails`，换行压成空格，按 UTF-8 字符边界截断并在一行内显示。
-已解锁的名称为白色、说明为绿色（亮色）；未解锁的名称和说明都是暗灰色，一眼能分清。
-行高由 56 增到 68，一页从 14 条调整为 11 条，保证底部状态栏不被盖住。
+Added a **trophy description** below each trophy name in the unlocker UI. The data comes from
+`TrophyDetails` in `sceNpTrophyGetTrophyInfo`; line breaks are collapsed to spaces, and text is
+truncated at UTF-8 character boundaries to fit on one line.
+Unlocked names are white and descriptions bright green; locked names and descriptions are dark
+gray, making their states easy to distinguish.
+Row height increased from 56 to 68, and the page size changed from 14 to 11 entries to keep the
+status bar visible.
 
 ## [v1.0.4] - 2026-11-16
 
-界面和出包细节的一轮收拾：包名不再丢中文、图标能从主机上取到、输出目录默认跟着 exe 走。
+Polished the UI and packaging: package names no longer lose non-English text, icons can be fetched
+from the console, and the default output directory is beside the exe.
 
-### 新增
+### Added
 
-- **包名保留非英文字符**：以前文件名词白名单只留 `A-Z 0-9 空格 - _`，中文标题全被吞掉，出来的包只剩 `_XDPXxxxx.pkg`。现在只替换 Windows 不允许的 `\ / : * ? " < > |`（换成对应全角字符），中文、日文、`™` 等都原样保留。
-- **FTP 图标**：打包时按 `/user/appmeta/<TID>/icon0.png` → `/user/appmeta/external/<TID>/icon0.png` → `/mnt/ext0|ext1|usb0|usb1/user/appmeta[/external]/<TID>/icon0.png` 依次找游戏封面，找到就做解锁器图标底图（`appmeta` 里只有 `npbind/nptitle`，以前从那儿取所以永远取不到）。光盘版 / 从未启动过 / 本体已删的游戏仍回退到模板图标。
-- **输出目录默认 `<exe 所在目录>\PKG`**，程序启动即创建；输入框支持相对路径（按 exe 目录展开）。
+- **Preserve non-English characters in package names**: the old filename allowlist only kept
+  `A-Z 0-9 space - _`, stripping non-English titles and leaving names such as `_XDPXxxxx.pkg`.
+  Now only Windows-invalid `\ / : * ? " < > |` characters are replaced with their corresponding
+  full-width forms; other characters, including Japanese text and `™`, are retained.
+- **FTP icons**: when packaging, searches for cover art in order at
+  `/user/appmeta/<TID>/icon0.png` → `/user/appmeta/external/<TID>/icon0.png` →
+  `/mnt/ext0|ext1|usb0|usb1/user/appmeta[/external]/<TID>/icon0.png`, then uses it as the
+  unlocker icon background (`appmeta` contains only `npbind/nptitle`; the previous source could
+  never provide an icon). Disc versions, games never launched, or deleted base games still fall
+  back to the template icon.
+- **Default output directory `<exe directory>\PKG`**, created when the program starts; the input
+  field supports relative paths (resolved from the exe directory).
 
-### 变更
+### Changed
 
-- **顶部工具条重做**：拆成两行普通控件，按钮带边框和悬停反馈（原来是一个 ToolStrip，窗口一窄后面的控件就掉进溢出菜单）。`...` 改为「浏览..」，输出路径框可以直接点进去编辑，改动即时生效。
-- **模板路径固定**为 exe 同目录的 `template/`，不再提供手动输入（相对路径跟着程序走，换机器不会失效）。
-- **Release 包改为完整版**：`orbis-pub-cmd.exe`、`CONTENTS.zip` 等模板文件随包提供，解压即可打包，不需要再去上游仓库自己找。
+- **Reworked the top toolbar**: split into two rows of regular controls; buttons now have borders
+  and hover feedback (previously a single ToolStrip pushed controls into its overflow menu when
+  the window was narrow). `...` is now "Browse...", and the output path is directly editable with
+  changes taking effect immediately.
+- **Fixed template path** to `template/` beside the exe; manual entry is no longer offered.
+  Relative paths now follow the app when it is moved to another machine.
+- **Release package is now complete**: template files such as `orbis-pub-cmd.exe` and
+  `CONTENTS.zip` are included, so packaging is possible immediately after extraction without
+  finding them in the upstream repository.
 
 ## [v1.0.3] - 2026-11-12
 
-合集类游戏（一个 Title ID 下挂多个奖杯集）终于能正常用了，另外修掉了界面符号显示不出来的问题。
+Collection games (multiple trophy sets under one Title ID) now work correctly. Also fixed
+undisplayed UI symbols.
 
-### 新增
+### Added
 
-- **合集游戏可选奖杯集**：打包时从 `npbind.dat` 解析出每个 NPCOMMID 与对应的 service label，写成 `/app0/games.csv` 打进包；解锁器读它决定注册哪一个奖杯集，不再写死 `label=0`。
-- **界面按 `□` 切换**：弹出「选择奖杯集」面板，↑↓ 选择、X 确认，切完自动重新注册 context、重数奖杯并刷新列表。列表顶部显示「本包 N 个奖杯集 当前 i/N：NPWRxxxxx_00」。
-- 读不到 `games.csv` 时按 `npbind.dat` 兜底；两者都读不到会在启动时自动探测 service label，并把 `open` 的真实错误码写进 `/data/trophy_unlocker.log`。
+- **Choose a trophy set in collection games**: reads each NPCOMMID and its service label from
+  `npbind.dat` during packaging and includes it as `/app0/games.csv`; the unlocker uses it to
+  choose which trophy set to register instead of hard-coding `label=0`.
+- **Switch with `□` in the UI**: opens the "Select Trophy Set" panel; use ↑↓ to select and X to
+  confirm. The context is registered again, trophies are recounted, and the list is refreshed.
+  The list header shows "N trophy sets in this package, current i/N: NPWRxxxxx_00".
+- If `games.csv` cannot be read, falls back to `npbind.dat`; if neither is readable, probes
+  service labels at startup and writes the actual `open` error code to
+  `/data/trophy_unlocker.log`.
 
-### 修复
+### Fixes
 
-- **`CreateContext 0x80551613`：每个奖杯集只能进一次，切回去必失败**。PS4 对同一个 service label 只允许存在一个 context，旧实现每次切换都新建一对，切回去就被拒。现在每个奖杯集注册成功后保存 `ctx/hdl`，切回去直接复用（日志里是 `reuse game` / `reuse label`）。
-- **合集包启动即失败（如 CUSA06133 火影三部曲）**：「3 个 commid + 只打包了第一个 commid 的 TRP」会让系统在启动阶段就挂掉，连日志都写不出来。现在 `npbind` 里有多于一个 commid 时一律不打包 `trophy00.trp`，各奖杯集都走主机 `/user/trophy/conf/` 里已有的定义（与一直可用的 CUSA01399 一致）。单 commid 游戏行为不变。
-- **界面 `↑ ↓ → ○ △ □` 显示不出来**：v1.0.2 把字体从 OTF 转 TTF 时丢了整个符号区。已从旧字体把 19 个箭头/几何符号字形转换补回，并确认空心符号（`○ □ △ ◇ ☆`）没被填实。
+- **`CreateContext 0x80551613`: each trophy set could be entered only once; switching back always failed**.
+  The PS4 allows only one context per service label. The old implementation created a new pair
+  every time and was rejected on switching back. Each trophy set now stores its `ctx/hdl` after
+  successful registration and reuses them when returning (logged as `reuse game` / `reuse label`).
+- **Collection packages failed at startup (e.g. Naruto trilogy CUSA06133)**: "3 commids + a TRP
+  containing only the first commid" caused the system to fail during startup before it could even
+  write a log. Packages with multiple commids in `npbind` now always omit `trophy00.trp`; each
+  set uses its existing definition from `/user/trophy/conf/` on the console (as with the
+  consistently working CUSA01399). Single-commid behavior is unchanged.
+- **UI `↑ ↓ → ○ △ □` did not display**: v1.0.2 lost the entire symbol range while converting the
+  font from OTF to TTF. Restored 19 arrow/geometric glyphs from the old font and verified that
+  outline symbols (`○ □ △ ◇ ☆`) remained unfilled.
 
-### 注意
+### Notes
 
-- **必须用本版重新打包**：解锁器是打进包里的，v1.0.2 及更早版本打出的包不会带上新逻辑。
-- 只能切到主机上已有奖杯定义（`/user/trophy/conf/<NPWR>`）的奖杯集；某一作如果从未启动过，切过去可能注册失败，先在主机上启动一次该作品即可。
-- 公开包按合规不含 Sony 专有文件（`orbis-pub-cmd.exe` / `CONTENTS.zip` 等），首次打包前请按 `template/README.txt` 自行补齐。
+- **Repackage with this release**: the unlocker is bundled in the package, so packages made with
+  v1.0.2 and earlier do not include the new logic.
+- Only trophy sets with existing definitions on the console (`/user/trophy/conf/<NPWR>`) can be
+  selected. If a game has never been launched, switching to it may fail to register; launch the
+  game once on the console first.
+- The public package omits proprietary Sony files (`orbis-pub-cmd.exe` / `CONTENTS.zip`, etc.);
+  before packaging for the first time, add them as described in `template/README.txt`.
 
 ## [v1.0.2] - 2026-11-10
 
-- 改用模板 `CONTENTS.zip` 里那份已验证可打包的 `param.sfo` 作基底，只替换 TITLE_ID / CONTENT_ID / 显示名，修掉 `img_create` 报 `unexpected Application Version (APP_VER)`（装过补丁的游戏，appmeta 里是补丁版 SFO）。
-- 顺带消掉补丁 CONTENT_ID 的 `HP9000-` 前缀隐患。
+- Use the verified, packageable `param.sfo` from the template's `CONTENTS.zip` as the base, only
+  replacing TITLE_ID / CONTENT_ID / display name. Fixes `img_create` reporting
+  `unexpected Application Version (APP_VER)` for patched games (whose appmeta contains the
+  patch-version SFO).
+- Also removes the risk caused by the `HP9000-` prefix in patch CONTENT_IDs.
 
 ## [v1.0.1] - 2026-11-10
 
-- FTP 扫描放行 `CATEGORY=gp`（已打补丁的游戏本体），不再当成补丁包静默丢弃。
-- 扫描补上外置盘 `system_data/priv/appmeta/external/`，游戏列表从个位数恢复到约 180 条。
-- 界面字体改为 TTF（此版转换时丢了符号区，v1.0.3 已补回）。
+- Allow FTP scanning of `CATEGORY=gp` (patched game base packages) instead of silently discarding
+  them as patch packages.
+- Add external-drive path `system_data/priv/appmeta/external/` to the scan, restoring the game
+  list from only a handful of entries to about 180.
+- Change the UI font to TTF (this conversion lost the symbol range; restored in v1.0.3).
 
 ## [v1.0.0] - 2026-11-06
 
-首个版本：FTP 扫描主机上的游戏 → 选择 → 生成带奖杯解锁器的 PKG。
+First release: scan games on the console over FTP → select a game → create a PKG with a trophy
+unlocker.

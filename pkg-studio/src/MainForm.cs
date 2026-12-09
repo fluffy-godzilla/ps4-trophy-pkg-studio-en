@@ -34,11 +34,11 @@ namespace PkgStudio
 
             BuildUi();
 
-            // 默认输出目录（exe 同目录的 PKG）启动时就建好，第一次打包不用手建
+            // Create the default output directory (PKG beside the exe) at startup so it need not be created before the first build.
             try { Directory.CreateDirectory(ResolveOutDir(txtOut.Text)); }
-            catch (Exception ex) { Log.Write("创建默认输出目录失败: " + ex.Message); }
+            catch (Exception ex) { Log.Write("Failed to create default output directory: " + ex.Message); }
 
-            // 导入缓存目录只留最近两周，避免越滚越大
+            // Keep only the last two weeks of import cache to prevent it growing indefinitely.
             Task.Run(new Action(CleanupCache));
         }
 
@@ -65,7 +65,7 @@ namespace PkgStudio
                     catch { }
                 }
                 if (removed > 0)
-                    Log.Write("清理过期导入缓存 " + removed + " 个");
+                    Log.Write("Removed " + removed + " expired import cache entries");
             }
             catch { }
         }
@@ -74,8 +74,8 @@ namespace PkgStudio
         {
             get
             {
-                // 模板固定用 exe 同目录的 template，不再提供手动修改：
-                // 相对路径跟着程序走，换机器/换目录都不会失效
+                // The template is fixed at template beside the exe; manual changes are no longer offered.
+                // Relative paths follow the program and remain valid if moved to another machine or directory.
                 string def = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "template");
                 if (Directory.Exists(def))
                     return def;
@@ -84,15 +84,16 @@ namespace PkgStudio
             }
         }
 
-        /// <summary>默认输出目录：exe 同目录下的 PKG（启动时就建好）。</summary>
+        /// <summary>Default output directory: PKG beside the exe (created at startup).</summary>
         private static string DefaultOutDir
         {
             get { return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "PKG"); }
         }
 
         /// <summary>
-        /// 把输入框里的内容变成可用的绝对路径：空 = 默认 PKG 目录；
-        /// 相对路径按 exe 所在目录展开，避免用户写「PKG」时落到当前工作目录。
+        /// Converts the input field to a usable absolute path: blank = default PKG directory;
+        /// relative paths are resolved from the exe directory so a value such as "PKG" does not
+        /// resolve from the current working directory.
         /// </summary>
         private static string ResolveOutDir(string raw)
         {
@@ -111,10 +112,10 @@ namespace PkgStudio
 
         private void BuildUi()
         {
-            // ---- 顶部工具条（改成两行：普通按钮 + 可编辑的路径框） ----
+            // ---- Top toolbar (two rows: regular buttons + editable path field) ----
             Panel bar = BuildTopBar();
 
-            // ---- 左：游戏列表 ----
+            // ---- Left: game list ----
             grid = new DataGridView();
             grid.Dock = DockStyle.Fill;
             grid.AllowUserToAddRows = false;
@@ -130,15 +131,15 @@ namespace PkgStudio
             grid.DragEnter += GridDragEnter;
             grid.DragDrop += GridDragDrop;
 
-            grid.Columns.Add(MakeCol("来源", 60, 8));
-            grid.Columns.Add(MakeCol("标题", 300, 40));
+            grid.Columns.Add(MakeCol("Source", 60, 8));
+            grid.Columns.Add(MakeCol("Title", 300, 40));
             grid.Columns.Add(MakeCol("Title ID", 90, 12));
-            grid.Columns.Add(MakeCol("类型", 60, 8));
-            grid.Columns.Add(MakeCol("状态", 220, 22));
+            grid.Columns.Add(MakeCol("Type", 60, 8));
+            grid.Columns.Add(MakeCol("Status", 220, 22));
 
-            // 右键：编辑/上传这个游戏的奖杯解锁顺序表
+            // Right-click to edit/upload this game's trophy unlock order file.
             ContextMenuStrip menu = new ContextMenuStrip();
-            ToolStripMenuItem miOrder = new ToolStripMenuItem("解锁顺序表（编辑，打包时写入 pkg）");
+            ToolStripMenuItem miOrder = new ToolStripMenuItem("Unlock Order (edit; included in pkg during packaging)");
             miOrder.Click += OnEditOrder;
             menu.Items.Add(miOrder);
             grid.ContextMenuStrip = menu;
@@ -146,7 +147,7 @@ namespace PkgStudio
             grid.CellMouseDown += OnGridRightClick;
 
             Label lblLeft = new Label();
-            lblLeft.Text = "  游戏列表 —— 直接把 .pkg 拖进来（支持多个），或点「导入 PKG」";
+            lblLeft.Text = "  Game List — drag .pkg files here (multiple files supported), or click \"Import PKG\"";
             lblLeft.Dock = DockStyle.Top;
             lblLeft.Height = 26;
             lblLeft.TextAlign = ContentAlignment.MiddleLeft;
@@ -157,19 +158,19 @@ namespace PkgStudio
             pnlLeft.Controls.Add(grid);
             pnlLeft.Controls.Add(lblLeft);
 
-            // ---- 右：输出文件 ----
+            // ---- Right: output files ----
             outputs = new ListView();
             outputs.Dock = DockStyle.Fill;
             outputs.View = View.Details;
             outputs.FullRowSelect = true;
             outputs.GridLines = false;
-            outputs.Columns.Add("文件", 300);
-            outputs.Columns.Add("大小", 80, HorizontalAlignment.Right);
-            outputs.Columns.Add("时间", 90, HorizontalAlignment.Right);
+            outputs.Columns.Add("File", 300);
+            outputs.Columns.Add("Size", 80, HorizontalAlignment.Right);
+            outputs.Columns.Add("Date", 90, HorizontalAlignment.Right);
             outputs.DoubleClick += delegate { OpenSelectedOutput(); };
 
             Label lblRight = new Label();
-            lblRight.Text = "  输出文件（双击打开所在文件夹）";
+            lblRight.Text = "  Output Files (double-click to open containing folder)";
             lblRight.Dock = DockStyle.Top;
             lblRight.Height = 26;
             lblRight.TextAlign = ContentAlignment.MiddleLeft;
@@ -187,9 +188,9 @@ namespace PkgStudio
             split.Panel1.Controls.Add(pnlLeft);
             split.Panel2.Controls.Add(pnlRight);
 
-            // ---- 底部状态栏 ----
+            // ---- Bottom status bar ----
             StatusStrip status = new StatusStrip();
-            lblStatus = new ToolStripStatusLabel("就绪");
+            lblStatus = new ToolStripStatusLabel("Ready");
             lblStatus.Spring = true;
             lblStatus.TextAlign = ContentAlignment.MiddleLeft;
             status.Items.Add(lblStatus);
@@ -204,9 +205,10 @@ namespace PkgStudio
         }
 
         /// <summary>
-        /// 顶部两条：第一行放动作（导入 / 清除 / 扫描 FTP），第二行放输出目录。
-        /// 原来挤在一个 ToolStrip 里，窗口一窄后面的项就掉进溢出菜单，
-        /// 输出路径框点不进去也改不动，所以改成普通控件 + 真按钮。
+        /// Two rows at the top: actions (Import / Clear / Scan FTP) on the first row and output
+        /// directory on the second. Previously, controls were crowded into one ToolStrip and
+        /// moved into its overflow menu when the window was narrow; the output path was also
+        /// inaccessible and uneditable. Replaced with regular controls and buttons.
         /// </summary>
         private Panel BuildTopBar()
         {
@@ -216,35 +218,35 @@ namespace PkgStudio
             bar.BackColor = Color.FromArgb(247, 249, 252);
             bar.Padding = new Padding(12, 10, 12, 8);
 
-            // ---- 第一行 ----
+            // ---- First row ----
             FlowLayoutPanel row1 = new FlowLayoutPanel();
             row1.Dock = DockStyle.Top;
             row1.Height = 36;
             row1.WrapContents = false;
             row1.AutoScroll = false;
 
-            Button btnImport = MakeButton("导入 PKG…");
+            Button btnImport = MakeButton("Import PKG...");
             btnImport.Click += OnImportClick;
 
-            Button btnClear = MakeButton("清除列表");
+            Button btnClear = MakeButton("Clear List");
             btnClear.Click += delegate { ClearList(); };
 
-            Button btnFtp = MakeButton("扫描 FTP");
+            Button btnFtp = MakeButton("Scan FTP");
             btnFtp.Click += OnScanFtpClick;
 
-            // 「连接解锁」：跳到奖杯时间戳编辑器（直连 PS4 改 trophy_local.db，
-            // 不打包 PKG；实测安全规则见 TrophyEditor 注释）
-            Button btnTrophyEditor = MakeButton("连接解锁", true);
+            // "Connected Unlocking": opens the trophy timestamp editor (connects to the PS4 and
+            // modifies trophy_local.db without packaging a PKG; see TrophyEditor comments for verified safety rules).
+            Button btnTrophyEditor = MakeButton("Connected Unlocking", true);
             btnTrophyEditor.Click += delegate
             {
                 var editor = new TrophyEditor(txtHost.Text);
                 editor.Show(this);
             };
-            tips.SetToolTip(btnTrophyEditor, "直连 PS4 编辑奖杯解锁状态与时间戳（无需打包 PKG）");
+            tips.SetToolTip(btnTrophyEditor, "Connect directly to the PS4 to edit trophy unlock state and timestamps (no PKG packaging required)");
 
             Label lblHost = MakeLabel("PS4 IP");
             txtHost = MakeText("192.168.1.10", 130);
-            tips.SetToolTip(txtHost, "PS4 的 IP（GoldHEN FTP 端口 2121）");
+            tips.SetToolTip(txtHost, "PS4 IP address (GoldHEN FTP port 2121)");
 
             row1.Controls.Add(btnImport);
             row1.Controls.Add(btnClear);
@@ -255,7 +257,7 @@ namespace PkgStudio
             row1.Controls.Add(MakeSep());
             row1.Controls.Add(btnTrophyEditor);
 
-            // ---- 第二行 ----
+            // ---- Second row ----
             TableLayoutPanel row2 = new TableLayoutPanel();
             row2.Dock = DockStyle.Top;
             row2.Height = 38;
@@ -266,17 +268,17 @@ namespace PkgStudio
             row2.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             row2.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
 
-            Label lblOut = MakeLabel("输出目录");
+            Label lblOut = MakeLabel("Output Directory");
             txtOut = MakeText(DefaultOutDir, 10);
             txtOut.Dock = DockStyle.Fill;
             txtOut.Margin = new Padding(0, 5, 8, 0);
-            tips.SetToolTip(txtOut, "生成的 pkg 放在这里，默认是 exe 同目录下的 PKG 文件夹（可改）");
+            tips.SetToolTip(txtOut, "Generated pkg files are saved here; defaults to the PKG folder beside the exe (editable)");
 
-            Button btnOut = MakeButton("浏览..");
+            Button btnOut = MakeButton("Browse...");
             btnOut.Click += OnPickOutClick;
-            tips.SetToolTip(btnOut, "选择输出文件夹");
+            tips.SetToolTip(btnOut, "Select output folder");
 
-            btnBuild = MakeButton("生成 PKG", true);
+            btnBuild = MakeButton("Build PKG", true);
             btnBuild.Click += OnBuildClick;
 
             row2.Controls.Add(lblOut, 0, 0);
@@ -284,7 +286,7 @@ namespace PkgStudio
             row2.Controls.Add(btnOut, 2, 0);
             row2.Controls.Add(btnBuild, 3, 0);
 
-            // Dock=Top 后加的在上，所以先加第二行
+            // With Dock=Top, later controls appear above earlier ones, so add the second row first.
             bar.Controls.Add(row2);
             bar.Controls.Add(row1);
             return bar;
@@ -361,7 +363,7 @@ namespace PkgStudio
         {
             using (FolderBrowserDialog dlg = new FolderBrowserDialog())
             {
-                dlg.Description = "选择 pkg 输出目录";
+                dlg.Description = "Select the pkg output directory";
                 dlg.ShowNewFolderButton = true;
                 string cur = ResolveOutDir(txtOut.Text);
                 if (Directory.Exists(cur))
@@ -380,7 +382,7 @@ namespace PkgStudio
             return c;
         }
 
-        // ---------------- 拖拽 ----------------
+        // ---------------- Drag and drop ----------------
 
         private void GridDragEnter(object sender, DragEventArgs e)
         {
@@ -397,7 +399,7 @@ namespace PkgStudio
             await ImportAsync(paths);
         }
 
-        // ---------------- 解锁顺序表 ----------------
+        // ---------------- Unlock order file ----------------
 
         private void OnGridRightClick(object sender, DataGridViewCellMouseEventArgs e)
         {
@@ -412,21 +414,21 @@ namespace PkgStudio
         {
             if (grid.SelectedRows.Count == 0)
             {
-                Status("先选中一个游戏");
+                Status("Select a game first");
                 return;
             }
 
             GameItem it = grid.SelectedRows[0].Tag as GameItem;
             if (it == null || string.IsNullOrEmpty(it.TitleId))
             {
-                Status("这个条目没有 Title ID");
+                Status("This entry has no Title ID");
                 return;
             }
 
             string dir = ResolveOutDir(txtOut.Text);
             Directory.CreateDirectory(dir);
 
-            // 放在输出目录：打包时会自动写进 pkg 的 /app0/trophy_order.csv
+            // Store in the output directory; packaging automatically adds it to /app0/trophy_order.csv in the pkg.
             string local = Path.Combine(dir, "trophy_order_" + it.TitleId + ".csv");
 
             bool created = false;
@@ -434,15 +436,15 @@ namespace PkgStudio
             {
                 File.WriteAllText(local, OrderTemplate(it), new UTF8Encoding(false));
                 created = true;
-                Log.Write("已生成顺序表模板: " + local);
+                Log.Write("Generated unlock order template: " + local);
             }
 
             OpenInNotepad(local);
 
             if (created)
-                Status("已生成顺序表，改完直接生成 PKG 就会带进包里");
+                Status("Unlock order file created. Edit it and build the PKG to include it.");
             else
-                Status("已打开现有顺序表（打 PKG 时会用这个文件）");
+                Status("Opened existing unlock order file (used when building the PKG)");
         }
 
         private static void OpenInNotepad(string file)
@@ -453,20 +455,20 @@ namespace PkgStudio
             }
             catch (Exception ex)
             {
-                Log.Write("打开记事本失败: " + ex.Message);
+                Log.Write("Failed to open Notepad: " + ex.Message);
             }
         }
 
         private static string OrderTemplate(GameItem it)
         {
             StringBuilder sb = new StringBuilder();
-            sb.AppendLine("# " + (it.Title ?? "") + "  " + it.TitleId + " 的奖杯解锁顺序");
-            sb.AppendLine("# 一行一个：奖杯ID,延迟秒（延迟 = 解锁这个之后等多少秒做下一个）");
-            sb.AppendLine("# 这个文件会被写进 pkg 的 /app0/trophy_order.csv，启动 Unlocker 就按它走。");
+            sb.AppendLine("# Trophy unlock order for " + (it.Title ?? "") + "  " + it.TitleId);
+            sb.AppendLine("# One entry per line: trophy ID,delay in seconds (how long to wait after unlocking this trophy before the next)");
+            sb.AppendLine("# This file is included in the pkg as /app0/trophy_order.csv and used by the Unlocker at startup.");
             sb.AppendLine("#");
-            sb.AppendLine("# 全部注释掉 = 默认行为：除了白金以外全部解锁，0 号白金自动放最后。");
-            sb.AppendLine("# 想自定义就去掉下面几行前面的 #，并按你的顺序填写；");
-            sb.AppendLine("# 0 号是白金，提前解锁会出错，程序会自动把它挪到最末尾。");
+            sb.AppendLine("# If all entries are commented out, the default is to unlock all except Platinum and move Platinum trophy 0 to the end.");
+            sb.AppendLine("# To customize, remove the # from the lines below and enter your desired order.");
+            sb.AppendLine("# Trophy 0 is Platinum; unlocking it early causes an error, so the program automatically moves it to the end.");
             sb.AppendLine("#");
             sb.AppendLine("# 1,2");
             sb.AppendLine("# 2,2");
@@ -474,14 +476,14 @@ namespace PkgStudio
             return sb.ToString();
         }
 
-        // ---------------- 导入 ----------------
+        // ---------------- Import ----------------
 
         private async void OnImportClick(object sender, EventArgs e)
         {
             using (OpenFileDialog dlg = new OpenFileDialog())
             {
-                dlg.Title = "选择要导入的 pkg（可多选）";
-                dlg.Filter = "PS4 PKG (*.pkg)|*.pkg|所有文件 (*.*)|*.*";
+                dlg.Title = "Select pkg files to import (multiple selection supported)";
+                dlg.Filter = "PS4 PKG (*.pkg)|*.pkg|All files (*.*)|*.*";
                 dlg.Multiselect = true;
                 if (dlg.ShowDialog() != DialogResult.OK)
                     return;
@@ -511,7 +513,7 @@ namespace PkgStudio
             if (pkgs.Count == 0)
             {
                 if (paths.Length == 1)
-                    MessageBox.Show("拖进来的不是 .pkg 文件。", "导入",
+                    MessageBox.Show("The dropped file is not a .pkg file.", "Import",
                         MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
@@ -520,11 +522,11 @@ namespace PkgStudio
             string singleError = null;
             string notGameTitle = null;
 
-            SetBusy(true, "读取 pkg…");
+            SetBusy(true, "Reading pkg...");
 
             foreach (string p in pkgs)
             {
-                // 文件名里就有 Content ID / Title ID，先秒出一行，别让人干等
+                // The filename already contains the Content ID / Title ID; show a row immediately instead of making the user wait.
                 GameItem quick = new GameItem();
                 quick.Source = "PKG";
                 quick.Origin = p;
@@ -535,19 +537,19 @@ namespace PkgStudio
                 quick.Kind = GameKind.Game;
 
                 int row = AddRow(quick);
-                grid.Rows[row].Cells[4].Value = "读取中…";
+                grid.Rows[row].Cells[4].Value = "Reading...";
 
-                Status("读取 " + Path.GetFileName(p) + " …");
+                Status("Reading " + Path.GetFileName(p) + "...");
 
                 try
                 {
-                    // 和原版一样：Read_PKG 直接把四个文件从条目表里读出来，不解包
+                    // As in the original, Read_PKG reads the four files directly from the entry table without extraction.
                     bool fast = await Task.Run(() => PkgFast.Fill(quick));
 
-                    // 只有连条目都拿不到时才退回 orbis（正常情况下永远走不到这里）
+                    // Fall back to Orbis only if even the entries cannot be read (not expected under normal conditions).
                     if (!fast || !quick.FilesLoaded)
                     {
-                        Log.Write("条目直读不完整，改用 orbis-pub-cmd 解包: " + p);
+                        Log.Write("Direct entry read incomplete; using orbis-pub-cmd to extract: " + p);
                         string path = p;
                         GameItem full = await Task.Run(() => PkgReader.FromPkg(path, TemplateDir, workRoot));
 
@@ -568,7 +570,7 @@ namespace PkgStudio
                     {
                         notGame++;
                         notGameTitle = quick.Title;
-                        Log.Write("非游戏跳过: " + quick.Title + " / " + quick.TitleId + " / CATEGORY=" + quick.Category);
+                        Log.Write("Skipping non-game: " + quick.Title + " / " + quick.TitleId + " / CATEGORY=" + quick.Category);
                         items.Remove(quick);
                         grid.Rows.RemoveAt(row);
                         continue;
@@ -580,29 +582,29 @@ namespace PkgStudio
                 catch (Exception ex)
                 {
                     bad++;
-                    Log.Error("导入 " + Path.GetFileName(p), ex);
+                    Log.Error("Import " + Path.GetFileName(p), ex);
                     singleError = Path.GetFileName(p) + "\r\n\r\n" + ex.Message;
                     quick.Kind = GameKind.Unknown;
-                    grid.Rows[row].Cells[4].Value = "读取失败（详见 pkgstudio.log）";
-                    Status("导入失败 " + Path.GetFileName(p) + " : " + FirstLine(ex.Message));
+                    grid.Rows[row].Cells[4].Value = "Read failed (see pkgstudio.log)";
+                    Status("Import failed " + Path.GetFileName(p) + " : " + FirstLine(ex.Message));
                 }
             }
 
-            SetBusy(false, "导入完成：成功 " + ok + "，非游戏 " + notGame + "，失败 " + bad);
+            SetBusy(false, "Import complete: " + ok + " succeeded, " + notGame + " non-games, " + bad + " failed");
 
-            // 单个拖拽给明确原因；批量只在下方报数量
+            // Show a specific reason for a single dropped file; for batches, report only the counts below.
             if (pkgs.Count == 1)
             {
                 if (notGame == 1)
                 {
-                    MessageBox.Show("这不是游戏本体"
+                    MessageBox.Show("This is not a base game"
                         + (string.IsNullOrEmpty(notGameTitle) ? "" : "（" + notGameTitle + "）")
-                        + "，可能是更新或 DLC，不能用来做奖杯包。",
-                        "不是游戏", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                        + "; it may be an update or DLC and cannot be used to create a trophy package.",
+                        "Not a game", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
                 else if (bad == 1 && singleError != null)
                 {
-                    MessageBox.Show(singleError, "导入失败",
+                    MessageBox.Show(singleError, "Import failed",
                         MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 }
             }
@@ -612,33 +614,33 @@ namespace PkgStudio
         {
             if (items.Count == 0)
             {
-                Status("列表已经是空的");
+                Status("The list is already empty");
                 return;
             }
-            if (MessageBox.Show("清空游戏列表？已生成的 pkg 文件不会被删除。", "清除列表",
+            if (MessageBox.Show("Clear the game list? Existing pkg files will not be deleted.", "Clear List",
                     MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK)
                 return;
 
             grid.Rows.Clear();
             items.Clear();
-            Status("列表已清空");
+            Status("List cleared");
         }
 
         private void ShowErrors(string title, List<string> errs)
         {
             StringBuilder sb = new StringBuilder();
-            sb.AppendLine("失败 " + errs.Count + " 个：");
+            sb.AppendLine(errs.Count + " failures:");
             sb.AppendLine();
 
             int n = 0;
             foreach (string e in errs)
             {
                 string text = e.Length > 900 ? e.Substring(0, 900) + "…" : e;
-                sb.AppendLine("· " + text);
+                sb.AppendLine("• " + text);
                 sb.AppendLine();
                 if (++n >= 5)
                 {
-                    sb.AppendLine("（还有 " + (errs.Count - n) + " 条，完整内容见 exe 同目录 pkgstudio.log）");
+                    sb.AppendLine("(" + (errs.Count - n) + " more; see pkgstudio.log beside the exe for the full details)");
                     break;
                 }
             }
@@ -652,7 +654,7 @@ namespace PkgStudio
 
             int i = grid.Rows.Add(
                 it.Source,
-                string.IsNullOrEmpty(it.Title) ? "(无标题)" : it.Title,
+                string.IsNullOrEmpty(it.Title) ? "(untitled)" : it.Title,
                 it.TitleId,
                 it.KindText,
                 it.StatusText);
@@ -672,7 +674,7 @@ namespace PkgStudio
 
             DataGridViewRow row = grid.Rows[index];
             row.Cells[0].Value = it.Source;
-            row.Cells[1].Value = string.IsNullOrEmpty(it.Title) ? "(无标题)" : it.Title;
+            row.Cells[1].Value = string.IsNullOrEmpty(it.Title) ? "(untitled)" : it.Title;
             row.Cells[2].Value = it.TitleId;
             row.Cells[3].Value = it.KindText;
             row.Cells[4].Value = it.StatusText;
@@ -687,11 +689,11 @@ namespace PkgStudio
             string host = txtHost.Text.Trim();
             if (host.Length == 0)
             {
-                MessageBox.Show("先填 PS4 的 IP", "扫描 FTP", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show("Enter the PS4 IP address first", "Scan FTP", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
 
-            SetBusy(true, "扫描 FTP " + host + " …");
+            SetBusy(true, "Scanning FTP " + host + "...");
             try
             {
                 string h = host;
@@ -710,15 +712,15 @@ namespace PkgStudio
                     AddRow(it);
                     added++;
                 }
-                SetBusy(false, "FTP 扫描完成：发现 " + found.Count + " 个，新增 " + added + " 个");
+                SetBusy(false, "FTP scan complete: found " + found.Count + ", added " + added);
             }
             catch (Exception ex)
             {
-                SetBusy(false, "FTP 扫描失败：" + FirstLine(ex.Message));
+                SetBusy(false, "FTP scan failed: " + FirstLine(ex.Message));
             }
         }
 
-        // ---------------- 打包 ----------------
+        // ---------------- Package ----------------
 
         private async Task BuildAsync()
         {
@@ -736,14 +738,14 @@ namespace PkgStudio
             }
             if (todo.Count == 0)
             {
-                MessageBox.Show("列表是空的，先导入 pkg 或扫描 FTP", "生成 PKG");
+                MessageBox.Show("The list is empty; import a pkg or scan FTP first", "Build PKG");
                 return;
             }
 
             string outDir = ResolveOutDir(txtOut.Text);
             if (outDir.Length == 0)
             {
-                MessageBox.Show("先设置输出路径", "生成 PKG");
+                MessageBox.Show("Set the output path first", "Build PKG");
                 return;
             }
             try
@@ -752,30 +754,30 @@ namespace PkgStudio
             }
             catch (Exception ex)
             {
-                MessageBox.Show("输出目录建不出来：\r\n" + outDir + "\r\n\r\n" + ex.Message,
-                    "生成 PKG", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show("Could not create the output directory:\r\n" + outDir + "\r\n\r\n" + ex.Message,
+                    "Build PKG", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
 
-            SetBusy(true, "开始打包…");
+            SetBusy(true, "Starting packaging...");
             int ok = 0, skip = 0, fail = 0;
             List<string> errs = new List<string>();
 
-            Log.Write("==== 开始打包 ====");
-            Log.Write("模板目录: " + TemplateDir);
-            Log.Write("orbis: " + OrbisExe + "  存在=" + File.Exists(OrbisExe));
-            Log.Write("输出目录: " + outDir);
+            Log.Write("==== Starting packaging ====");
+            Log.Write("Template directory: " + TemplateDir);
+            Log.Write("Orbis: " + OrbisExe + "  exists=" + File.Exists(OrbisExe));
+            Log.Write("Output directory: " + outDir);
 
             foreach (GameItem it in todo)
             {
                 if (!it.Usable)
                 {
                     skip++;
-                    Status("跳过 " + it.Title + "：" + it.KindText + " 不可打包");
+                    Status("Skipping " + it.Title + ": " + it.KindText + " is not packageable");
                     continue;
                 }
 
-                Status("打包 " + it.Title + " …");
+                Status("Packaging " + it.Title + "...");
                 try
                 {
                     GameItem cur = it;
@@ -792,21 +794,21 @@ namespace PkgStudio
                         delegate (string s) { }));
 
                     AddOutput(pkg);
-                    Log.Write("打包成功: " + pkg);
+                    Log.Write("Packaging succeeded: " + pkg);
                     ok++;
                 }
                 catch (Exception ex)
                 {
                     fail++;
-                    Log.Error("打包 " + it.Title + " (" + it.TitleId + ")", ex);
+                    Log.Error("Package " + it.Title + " (" + it.TitleId + ")", ex);
                     errs.Add(it.Title + " [" + it.TitleId + "]\r\n" + ex.Message);
-                    Status("打包失败 " + it.Title + " : " + FirstLine(ex.Message));
+                    Status("Packaging failed " + it.Title + " : " + FirstLine(ex.Message));
                 }
             }
 
-            SetBusy(false, "完成：成功 " + ok + "，跳过 " + skip + "，失败 " + fail);
+            SetBusy(false, "Complete: " + ok + " succeeded, " + skip + " skipped, " + fail + " failed");
             if (errs.Count > 0)
-                ShowErrors("打包失败", errs);
+                ShowErrors("Packaging failed", errs);
         }
 
         private void AddOutput(string path)
@@ -828,7 +830,7 @@ namespace PkgStudio
                 System.Diagnostics.Process.Start("explorer.exe", "/select,\"" + p + "\"");
         }
 
-        // ---------------- 杂项 ----------------
+        // ---------------- Miscellaneous ----------------
 
         private void SetBusy(bool busy, string message)
         {

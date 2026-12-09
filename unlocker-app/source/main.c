@@ -1,19 +1,19 @@
 /*
- * Trophy Unlocker（独立 pkg 版，带界面）
+ * Trophy Unlocker (standalone PKG version with UI)
  *
- * 启动就在系统奖杯管理器里调 sceNpTrophyCreateContext / UnlockTrophy
- * （真解锁，不是 Apollo 那种只改本地显示的 fake unlock）。
+ * On launch, calls sceNpTrophyCreateContext / UnlockTrophy through the system trophy manager
+ * (a real unlock, not a fake unlock that only changes local display as in Apollo).
  *
- * 界面：手选奖杯按 X 解锁，L1 + ○ 一键解锁（按顺序表，带进度和倒计时）。
+ * UI: press X to unlock the selected trophy; L1 + ○ unlocks all (follows the order file with progress and countdown).
  *
- * 顺序表：/app0/trophy_order.csv（PkgStudio 打包时塞进去）
- *   一行一个：奖杯ID,延迟秒    # 注释
- *   没有这个文件 → 默认顺序（1..N-1，0 号确认是白金时最后），每个间隔 1 秒
+ * Order file: /app0/trophy_order.csv (included by PkgStudio during packaging)
+ *   One entry per line: trophy ID,delay in seconds    # comment
+ *   If absent → default order (1..N-1, trophy 0 last if confirmed as Platinum), 1-second interval
  *
- * 日志：/data/trophy_unlocker.log（写不进去退 /user/data）
+ * Log: /data/trophy_unlocker.log (falls back to /user/data if unwritable)
  *
- * 调用顺序照 OpenOrbis 官方 samples/trophies：
- *   UserService 初始化 → 取用户 → 加载 NP_TROPHY sysmodule →
+ * Call sequence follows the official OpenOrbis samples/trophies:
+ *   Initialize UserService → get user → load NP_TROPHY sysmodule →
  *   CreateContext → CreateHandle → RegisterContext
  */
 #include <stdarg.h>
@@ -49,17 +49,17 @@
 #define DEFAULT_DELAY_SEC 1
 #define FAIL_HOLD_SEC 10
 
-/* npbind.dat 里可以挂多个 NPCOMMID（合集类游戏，如 Uncharted 三部曲），
-   每块 384B，块内 +16 是 NP Service Label 的 ASCII 数字。
-   sceNpTrophyCreateContext 的第 3 个参数就是它：写死 0 会让 label=1/2/3
-   的合集稳定返回 0x80551626（请求了不存在的 service label）。 */
+/* npbind.dat can contain multiple NPCOMMIDs (collection games such as the Uncharted trilogy).
+   Each block is 384B; +16 in each block is the ASCII digit for NP Service Label.
+   This is the third argument to sceNpTrophyCreateContext: hard-coding 0 makes collections with
+   label=1/2/3 consistently return 0x80551626 (a nonexistent service label was requested). */
 typedef struct {
-    uint32_t label;          /* 数值型：'3' -> 3 */
-    uint32_t label_ascii;    /* 兜底：万一内部按 ASCII 取，试 0x33 */
-    char     commid[16];     /* NPWRxxxxx_00，UI 上用来区分是哪一作 */
-    int32_t  ctx;            /* 注册成功后保存的 context，切换时复用 */
+    uint32_t label;          /* Numeric value: '3' -> 3 */
+    uint32_t label_ascii;    /* Fallback: try 0x33 in case the API expects ASCII */
+    char     commid[16];     /* NPWRxxxxx_00, used by the UI to distinguish titles */
+    int32_t  ctx;            /* Context saved after successful registration and reused when switching */
     int32_t  hdl;
-    uint32_t active_label;   /* 实际注册成功的 label（候选里可能不是第一个） */
+    uint32_t active_label;   /* Label that was actually registered (may not be the first candidate) */
     int      ready;
 } np_game_t;
 
@@ -67,25 +67,25 @@ static np_game_t g_games[MAX_GAMES];
 static int       g_game_count;
 static int       g_game_cur;
 static uint32_t  g_label;
-static int       g_probe;        /* 清单和 npbind 都读不到时，启动时自动探测 label */
+static int       g_probe;        /* Automatically probes labels at startup if neither manifest nor npbind can be read */
 
 static int32_t g_ctx = -1;
 static int32_t g_hdl = -1;
 static int g_uid;
 
-/* 奖杯缓存：GetTrophyInfo 是系统调用，绝不能每帧都调 */
+/* Trophy cache: GetTrophyInfo is a system call and must never be called every frame. */
 static char    g_name[MAX_TROPHIES][128];
-static char    g_desc[MAX_TROPHIES][512];   /* TrophyDetails：奖杯说明 */
+static char    g_desc[MAX_TROPHIES][512];   /* TrophyDetails: trophy description */
 static uint8_t g_unlocked[MAX_TROPHIES];
-static uint8_t g_grade[MAX_TROPHIES];       /* 1=白金 2=金 3=银 4=铜，0=未知 */
+static uint8_t g_grade[MAX_TROPHIES];       /* 1=Platinum, 2=Gold, 3=Silver, 4=Bronze, 0=unknown */
 static int     g_count;
-static int     s_boot_font = -1;   /* 启动画面字体 slot，失败提示也用它 */
+static int     s_boot_font = -1;   /* Startup-screen font slot; also used for failure messages */
 
 static int g_order_id[MAX_ORDER];
 static int g_order_delay[MAX_ORDER];
 static int g_order_len;
 
-/* ---------------- 日志 ---------------- */
+/* ---------------- Logging ---------------- */
 
 static int g_logfd = -1;
 
@@ -101,7 +101,7 @@ void log_str(const char *s)
     if (g_logfd < 0 || !s)
         return;
     sceKernelWrite(g_logfd, s, (size_t)strlen(s));
-    /* 每行立即落盘：崩溃时最后一行就是崩在哪一步，别让缓存吞掉线索 */
+    /* Flush each line immediately so the last line identifies the crash instead of losing clues in a buffer. */
     sceKernelFsync(g_logfd);
 }
 
@@ -167,23 +167,23 @@ void log_line(const char *fmt, ...)
 
 static void boot_frame(const char *msg, int slot);
 
-/* PS4 的 big app **不能从 main 返回**。
-   日志显示所有清理都成功、完整走到 === end ===，用户仍在退出时看到
-   CE-34878-0 —— 崩的是 libc 的 exit / 内核回收进程这一步，不是我们的代码。
-   OpenOrbis 官方 samples/trophies 结尾干脆是 for(;;) 从不返回，就是这个原因。
+/* A PS4 big app **must not return from main**.
+   Logs showed all cleanup completed and reached === end ===, yet the user still saw
+   CE-34878-0 during exit. The crash occurred in libc exit / kernel process reclamation, not our code.
+   The official OpenOrbis samples/trophies therefore end with a for(;;) loop and never return.
 
-   正确退出是让 shell 来关应用：
+   The correct exit method is to ask the shell to close the app:
        sceSystemServiceKillApp(appid, -1, 0, 0)
-   最后一个 0 = core_dump=0，不生成崩溃报告（hbldr / Itemzflow 同款调用）。
-   注意 KillApp 是异步的，调用后绝不能 return，否则又走回 libc exit。
+   The final 0 = core_dump=0, so no crash report is generated (same call used by hbldr / Itemzflow).
+   KillApp is asynchronous; never return after calling it, or execution will reach libc exit again.
 
-   bye_line != NULL：退出前画一帧告别；NULL：保留当前画面（错误提示）。 */
+   bye_line != NULL: render a farewell frame before exit; NULL: keep the current screen (error message). */
 static void app_exit(const char *bye_line)
 {
     if (bye_line && s_boot_font >= 0)
         boot_frame(bye_line, s_boot_font);
 
-    /* 刚解锁过奖杯时，奖杯服务还在异步写盘；给点时间落盘再退出 */
+    /* After unlocking trophies, the trophy service is still writing asynchronously; allow it to finish before exit. */
     log_str("exit: drain trophy service\n");
     sceKernelUsleep(1500000);
 
@@ -197,15 +197,15 @@ static void app_exit(const char *bye_line)
     if (appid > 0) {
         int r = sceSystemServiceKillApp((uint32_t)appid, -1, 0, 0);
         log_hex("KillApp ", (uint32_t)r);
-        sceKernelSleep(3);              /* 等 shell 处理关闭请求 */
+        sceKernelSleep(3);              /* Wait for the shell to handle the close request. */
     } else {
         log_str("KillApp skipped (no app id)\n");
     }
 
-    /* 没被系统关掉：不 return、不清理画面，常驻显示提示，
-       让用户在 PS 菜单里点「关闭应用程序」—— 这条路径同样不会报错。 */
+    /* If the system did not close the app, do not return or clear the screen. Keep the message
+       visible and let the user choose "Close Application" in the PS menu; this path is also safe. */
     if (s_boot_font >= 0)
-        boot_frame("Trophy Unlocker  请按 PS 键 → 关闭应用程序", s_boot_font);
+        boot_frame("Trophy Unlocker  Press PS button → Close Application", s_boot_font);
     log_str("exit: waiting for user close\n");
     if (g_logfd >= 0)
         sceKernelFsync(g_logfd);
@@ -214,7 +214,7 @@ static void app_exit(const char *bye_line)
         sceKernelSleep(1);
 }
 
-/* 所有失败分支也必须走 app_exit，不能 return */
+/* All failure paths must call app_exit; they must not return. */
 static void hold_and_exit(const char *msg)
 {
     if (msg && s_boot_font >= 0)
@@ -223,11 +223,11 @@ static void hold_and_exit(const char *msg)
         sceKernelFsync(g_logfd);
     sceKernelSleep(FAIL_HOLD_SEC);
     log_str("=== end (failed) ===\n");
-    app_exit(NULL);                     /* 不返回 */
+    app_exit(NULL);                     /* Does not return. */
 }
 
-/* 奖杯 context/handle 成对创建。第 3 个参数是 NP Service Label，
-   必须传 npbind 里真实存在的那个，否则 RegisterContext 直接被拒。 */
+/* Trophy context/handle are created as a pair. The third argument is NP Service Label and must
+   match a label in npbind; otherwise RegisterContext is rejected. */
 static int create_pair(int uid, uint32_t label)
 {
     int r;
@@ -259,7 +259,7 @@ static void destroy_pair(void)
     }
 }
 
-/* ---------------- 顺序表 ---------------- */
+/* ---------------- Order file ---------------- */
 
 static int read_all(const char *path, char *buf, int cap)
 {
@@ -267,7 +267,7 @@ static int read_all(const char *path, char *buf, int cap)
     int total = 0;
 
     if (fd < 0) {
-        /* 记录真实错误码：npbind.dat 是受保护的系统文件，big app open 会失败 */
+        /* Log the actual error code: npbind.dat is a protected system file and open fails in a big app. */
         log_str("open fail: ");
         log_str(path);
         log_str(" -> ");
@@ -315,7 +315,7 @@ static void load_order(void)
         got = read_all(ORDER_PATH2, buf, sizeof(buf));
 
     if (got < 0) {
-        log_str("order: 包里没有 trophy_order.csv，用默认顺序\n");
+        log_str("order: trophy_order.csv missing from package; using default order\n");
         return;
     }
 
@@ -359,18 +359,18 @@ static void load_order(void)
     log_int("order entries ", g_order_len);
 }
 
-/* ---------------- npbind 多奖杯集解析 ---------------- */
-
-/* 实测格式（CUSA01399 / CUSA00066 / CUSA02104）：
-     0x00..0x83  文件头，@0x1C 是大端块数（1 / 2 / 3）
-     0x84 起     每块 384B：+0 = "NPWRxxxxx_00"，+12 = 00 11 00 0c，
-                 +16 = service label 的 ASCII 数字（'0' / '1' / '2' / '3'）
-     末尾 16B    校验，不算块
-   普通游戏只有一块 label='0'；Uncharted 三部曲是 '1'/'2'/'3'（没有 0）。 */
-/* 优先读打包器生成的 /app0/games.csv。
-   npbind.dat 是受保护的系统文件：gp4 会把它打进 sce_sys/，系统 trophy 服务能读，
-   但 big app 运行时 open("/app0/sce_sys/npbind.dat") 会失败（实测 17:41 那个包），
-   所以由 PkgStudio 在打包时把 label + NPCOMMID 写成 app0 根目录的普通文本。 */
+/* ---------------- Parsing multiple trophy sets from npbind ---------------- */
+/* Observed format (CUSA01399 / CUSA00066 / CUSA02104):
+     0x00..0x83  Header; big-endian block count (1 / 2 / 3) at 0x1C
+     From 0x84    384B per block: +0 = "NPWRxxxxx_00", +12 = 00 11 00 0c,
+                  +16 = ASCII digit for service label ('0' / '1' / '2' / '3')
+     Final 16B    Checksum; not part of a block
+   Regular games have one block with label='0'; the Uncharted trilogy uses '1'/'2'/'3' (no 0). */
+/* Prefer /app0/games.csv generated by the packager.
+   npbind.dat is a protected system file: gp4 places it in sce_sys/, readable by the system
+   trophy service, but open("/app0/sce_sys/npbind.dat") fails at runtime in a big app (observed
+   with the package tested at 17:41). PkgStudio therefore writes label + NPCOMMID as plain text
+   in the app0 root during packaging. */
 static int parse_games_csv(void)
 {
     static char buf[2048];
@@ -423,12 +423,12 @@ static int parse_games_csv(void)
     return n;
 }
 
-/* 实测格式（CUSA01399 / CUSA00066 / CUSA02104）：
-     0x00..0x83  文件头，@0x1C 是大端块数（1 / 2 / 3）
-     0x84 起     每块 384B：+0 = "NPWRxxxxx_00"，+12 = 00 11 00 0c，
-                 +16 = service label 的 ASCII 数字（'0' / '1' / '2' / '3'）
-     末尾 16B    校验，不算块
-   普通游戏只有一块 label='0'；Uncharted 三部曲是 '1'/'2'/'3'（没有 0）。 */
+/* Observed format (CUSA01399 / CUSA00066 / CUSA02104):
+     0x00..0x83  Header; big-endian block count (1 / 2 / 3) at 0x1C
+     From 0x84    384B per block: +0 = "NPWRxxxxx_00", +12 = 00 11 00 0c,
+                  +16 = ASCII digit for service label ('0' / '1' / '2' / '3')
+     Final 16B    Checksum; not part of a block
+   Regular games have one block with label='0'; the Uncharted trilogy uses '1'/'2'/'3' (no 0). */
 static void parse_npbind(void)
 {
     static unsigned char buf[8192];
@@ -452,7 +452,7 @@ static void parse_npbind(void)
         return;
     }
 
-    log_str("games.csv 读不到，回退解析 npbind.dat\n");
+    log_str("games.csv unreadable; falling back to parsing npbind.dat\n");
     got = read_all(NPBIND_PATH, (char *)buf, sizeof(buf));
     if (got < 0)
         got = read_all(NPBIND_PATH2, (char *)buf, sizeof(buf));
@@ -488,13 +488,14 @@ static void parse_npbind(void)
                      (unsigned)lab, (unsigned)c);
         }
     } else {
-        log_str("npbind: 读不到文件\n");
+        log_str("npbind: file could not be read\n");
     }
 
     if (g_game_count == 0) {
-        /* 两个来源都读不到（旧包 / 精简模板）：不知道有哪些 label，
-           启动时让 register_game 依次探测 0..5 与 ASCII 值，找到能注册的就用，
-           UI 按单个奖杯集显示，不会再卡死在写死的 label 0。 */
+        /* Neither source can be read (legacy package / minimal template), so labels are unknown.
+           At startup, register_game probes 0..5 and their ASCII values, using the first that
+           registers successfully. The UI shows a single trophy set instead of getting stuck
+           with hard-coded label 0. */
         memset(&g_games[0], 0, sizeof(g_games[0]));
         strcpy(g_games[0].commid, "auto");
         g_games[0].label_ascii = '0';
@@ -502,13 +503,13 @@ static void parse_npbind(void)
         g_games[0].hdl = -1;
         g_game_count = 1;
         g_probe = 1;
-        log_str("清单与 npbind 都读不到，启动时自动探测 service label\n");
+        log_str("Manifest and npbind unreadable; probing service labels automatically at startup\n");
     }
 
     log_int("npbind games ", g_game_count);
 }
 
-/* ---------------- 奖杯 API（给界面用） ---------------- */
+/* ---------------- Trophy API (used by the UI) ---------------- */
 
 int api_count(void)
 {
@@ -561,9 +562,10 @@ void api_refresh(void)
             continue;
         }
 
-        /* OpenOrbis 的 OrbisNpTrophyDetails 里没有 grade 字段名，
-           实测候选在 Unk00（1白金/2金/3银/4铜，与奖杯库 tbl_trophy_flag.grade 一致）。
-           头几个奖杯的原始值写进日志，方便核对字段位置。 */
+        /* OpenOrbis' OrbisNpTrophyDetails has no named grade field.
+           Testing identified Unk00 as the likely field (1 Platinum / 2 Gold / 3 Silver /
+           4 Bronze, matching tbl_trophy_flag.grade in the trophy database).
+           Raw values for the first few trophies are logged to verify the field offset. */
         g_grade[id] = (uint8_t)(d.Unk00 > 0 && d.Unk00 < 256 ? d.Unk00 : 0);
         if (id < 8)
             log_line("grade probe id=%d unk00=%d unk01=%d hidden=%d name=%s",
@@ -573,7 +575,7 @@ void api_refresh(void)
         strncpy(g_name[id], d.TrophyName, sizeof(g_name[id]) - 1);
         g_name[id][sizeof(g_name[id]) - 1] = 0;
 
-        /* 说明里常有换行，界面是一行文本，先压成空格 */
+        /* Descriptions often contain line breaks, but the UI uses one line of text; convert them to spaces. */
         d.TrophyDetails[sizeof(d.TrophyDetails) - 1] = 0;
         for (size_t j = 0; j < sizeof(g_desc[id]) - 1; j++) {
             char c = d.TrophyDetails[j];
@@ -582,7 +584,7 @@ void api_refresh(void)
                 break;
         }
         g_desc[id][sizeof(g_desc[id]) - 1] = 0;
-        /* 截断处可能正好落在多字节字符中间，回退到 UTF-8 字符边界 */
+        /* If truncation falls in the middle of a multibyte character, back up to a UTF-8 boundary. */
         for (size_t j = sizeof(g_desc[id]) - 1; j > 0; j--) {
             unsigned char c = (unsigned char)g_desc[id][j];
             if ((c & 0xC0) != 0x80) {
@@ -644,7 +646,7 @@ int api_unlock(int id)
     return rc;
 }
 
-/* ---------------- 奖杯集注册 / 切换 ---------------- */
+/* ---------------- Trophy-set registration / switching ---------------- */
 
 static void recount_trophies(void)
 {
@@ -666,10 +668,10 @@ static void recount_trophies(void)
     log_int("trophy count ", g_count);
 }
 
-/* 用某个 label 建一对 context/handle 并注册。
-   成功：旧 context 故意不销毁（RegisterContext 之后销毁有崩溃风险），
-         交给进程退出时系统回收，只把全局句柄换成新的。
-   失败：销毁这次新建、未注册成功的那对，恢复调用前的句柄。 */
+/* Creates a context/handle pair for a label and registers it.
+   Success: deliberately keeps the old context (destroying it after RegisterContext risks a crash),
+            lets the system reclaim it when the process exits, and updates the global handles.
+   Failure: destroys the newly created, unregistered pair and restores the previous handles. */
 static int try_label(uint32_t label)
 {
     int32_t old_ctx = g_ctx, old_hdl = g_hdl;
@@ -692,10 +694,10 @@ static int try_label(uint32_t label)
     return 0;
 }
 
-/* 注册第 idx 个奖杯集。
-   label 官方含义没公开文档，主候选按数值（1/2/3），另备 ASCII 值（0x31…）
-   和 0；实测哪个能注册成功就用哪个，并把成功的 label 记进日志。
-   verbose=1 是启动注册（保留 6 次重试应对间歇的 0x805516f4）。 */
+/* Registers trophy set idx.
+   The official meaning of label is undocumented. Try numeric values (1/2/3), then ASCII values
+   (0x31...) and 0; use whichever succeeds and log the successful label.
+   verbose=1 means startup registration (keep 6 retries for intermittent 0x805516f4). */
 static int register_game(int idx, int verbose)
 {
     uint32_t cand[16];
@@ -705,9 +707,9 @@ static int register_game(int idx, int verbose)
     if (idx < 0 || idx >= g_game_count)
         return -1;
 
-    /* 已经注册过的奖杯集：直接复用当时那对 context/handle，不再重新创建。
-       PS4 对同一个 service label 只允许存在一个 context —— 切回去再
-       CreateContext 会返回 0x80551613（实测 1→2→3 之后切回 1 必失败）。 */
+    /* Reuse the context/handle pair for an already registered trophy set; do not create another.
+       The PS4 allows only one context per service label; switching back and calling CreateContext
+       again returns 0x80551613 (testing showed that after 1→2→3, switching back to 1 always fails). */
     if (g_games[idx].ready) {
         g_ctx = g_games[idx].ctx;
         g_hdl = g_games[idx].hdl;
@@ -719,13 +721,14 @@ static int register_game(int idx, int verbose)
     }
 
     if (g_probe && verbose) {
-        /* 没有任何清单：依次探测常见 label（数值 0..5 + 对应 ASCII 值），
-           第一个能注册成功的生效。只在启动时做，切换仍走正常候选。 */
+        /* No manifest is available: probe common labels (numeric 0..5 + corresponding ASCII values)
+           in order and use the first successful registration. This is done only at startup;
+           switching still uses the normal candidates. */
         for (uint32_t l = 0; l < 6; l++)
             cand[nc++] = l;
         for (uint32_t l = 0; l < 6; l++)
             cand[nc++] = (uint32_t)('0' + l);
-        log_str("probe: 无清单，逐个尝试 service label\n");
+        log_str("probe: no manifest; trying service labels sequentially\n");
     } else {
         cand[nc++] = g_games[idx].label;
         if (g_games[idx].label_ascii != cand[0])
@@ -754,7 +757,7 @@ static int register_game(int idx, int verbose)
             log_int("register retry ", a);
             if (verbose) {
                 snprintf(msg, sizeof(msg),
-                         "Trophy Unlocker  奖杯服务未就绪 0x%08x，重试 %d/%d…",
+                         "Trophy Unlocker  Trophy service not ready 0x%08x, retry %d/%d...",
                          (uint32_t)last, a + 1, tries);
                 boot_frame(msg, s_boot_font);
             }
@@ -789,8 +792,9 @@ int api_game_info(int idx, char *commid, int cap, uint32_t *label)
     return 0;
 }
 
-/* 界面里选中另一个奖杯集时调用：重新注册 + 重数奖杯 + 刷新名字缓存。
-   失败时 try_label 已把句柄恢复成切换前那一对，界面照常可用。 */
+/* Called when another trophy set is selected in the UI: register again, recount trophies, and
+   refresh the name cache. On failure, try_label has restored the previous handles and the UI
+   remains usable. */
 int api_switch_game(int idx)
 {
     int rc;
@@ -811,13 +815,13 @@ int api_switch_game(int idx)
     return 0;
 }
 
-/* ---------------- 启动 ---------------- */
+/* ---------------- Startup ---------------- */
 
 #define BOOT_BG   (0x80000000u | (16u << 16) | (18u << 8) | 24u)
 #define BOOT_FG   (0x80000000u | (232u << 16) | (236u << 8) | 244u)
 #define BOOT_BAR  (0x80000000u | (64u << 16) | (156u << 8) | 255u)
 
-/* 启动阶段先顶掉系统画面；之后每次长操作前都可以再刷一次 */
+/* Replace the system screen during startup; refresh it before any later long operation. */
 static void boot_frame(const char *msg, int slot)
 {
     gfx_clear(BOOT_BG);
@@ -835,38 +839,39 @@ int main(void)
     log_open();
     log_str("=== trophy unlocker (pkg) start ===\n");
     if (g_logfd < 0) {
-        hold_and_exit("日志无法写入 /data");
+        hold_and_exit("Cannot write log to /data");
         return 1;
     }
 
-    /* 0. 立刻接管显示 —— 必须排在所有慢操作之前。
-       这个 pkg 带原游戏的 trophy00.trp，PS4 启动时会先显示奖杯启动画面；
-       应用不主动 HideSplashScreen、又迟迟不提交首帧，系统画面就一直盖着，
-       用户看到"卡在奖杯画面进不了 UI"，最后系统按启动超时报 CE-34878-0。 */
+    /* 0. Take over the display immediately — this must happen before any slow operations.
+       This pkg includes the game's trophy00.trp, so the PS4 first shows the trophy startup
+       screen. If the app does not call HideSplashScreen and delays its first frame, the system
+       screen stays on top; the user sees "stuck on trophy screen, UI never appears", and the
+       system eventually reports startup timeout CE-34878-0. */
     rc = gfx_init();
     log_hex("gfx_init ", (uint32_t)rc);
     if (rc != 0) {
-        hold_and_exit("显示初始化失败，无法启动");
+        hold_and_exit("Display initialization failed; cannot start");
         return 1;
     }
 
-    boot_frame(NULL, -1);                  /* 首帧：纯色，先把系统画面顶掉 */
+    boot_frame(NULL, -1);                  /* First frame: solid color, replacing the system screen. */
     log_str("first frame submitted\n");
 
-    /* VideoOut 打开并提交首帧之后再通知系统收起 splash，顺序反了不生效 */
+    /* Notify the system to hide the splash only after VideoOut is open and the first frame submitted; reversing the order has no effect. */
     rc = sceSystemServiceHideSplashScreen();
     log_hex("HideSplashScreen ", (uint32_t)rc);
 
     rc = font_init(FONT_PATH);
     log_hex("font_init ", (uint32_t)rc);
     if (rc != 0) {
-        log_str("字体加载失败（/app0/font.ttf）\n");
-        hold_and_exit("字体加载失败：包里缺少 font.ttf");
+        log_str("Failed to load font (/app0/font.ttf)\n");
+        hold_and_exit("Failed to load font: font.ttf is missing from the package");
         return 1;
     }
     s_boot_font = font_size(40);
     log_int("boot font slot ", s_boot_font);
-    boot_frame("Trophy Unlocker  正在读取奖杯…", s_boot_font);
+    boot_frame("Trophy Unlocker  Reading trophies...", s_boot_font);
 
     /* 1. UserService */
     rc = sceUserServiceInitialize(NULL);
@@ -898,56 +903,57 @@ int main(void)
 
     log_int("user id ", uid);
     if (uid <= 0) {
-        log_str("拿不到用户，放弃\n");
-        hold_and_exit("拿不到登录用户，无法启动");
+        log_str("Could not get user; aborting\n");
+        hold_and_exit("Could not get signed-in user; cannot start");
         return 1;
     }
     g_uid = uid;
 
-    /* 2. 系统奖杯模块 */
+    /* 2. System trophy module */
     rc = sceSysmoduleLoadModule(ORBIS_SYSMODULE_NP_TROPHY);
     log_hex("LoadModule NP_TROPHY ", (uint32_t)rc);
 
-    /* 2.1 解析 npbind 的 service label 并注册 context。
-       合集类游戏（Uncharted 三部曲、火影三部曲…）npbind 里挂多个 NPCOMMID，
-       label 不一定从 0 开始；写死 0 会稳定返回 0x80551626。
-       注册仍带重试，排除奖杯服务短暂未就绪的间歇性 0x805516f4。 */
+    /* 2.1 Parse the service label from npbind and register the context.
+       Collection games (Uncharted trilogy, Naruto trilogy, etc.) have multiple NPCOMMIDs in
+       npbind; labels do not necessarily start at 0, and hard-coding 0 consistently returns
+       0x80551626. Registration still retries to handle intermittent 0x805516f4 when the trophy
+       service is temporarily unavailable. */
     parse_npbind();
     rc = register_game(0, 1);
 
     if (rc != 0) {
         char msg[192];
         snprintf(msg, sizeof(msg),
-                 "Trophy Unlocker  奖杯注册失败 0x%08x，请关闭本程序后重新打开",
+                 "Trophy Unlocker  Trophy registration failed 0x%08x; close and reopen this app",
                  (uint32_t)rc);
         log_str("register gave up\n");
         hold_and_exit(msg);
         return 1;
     }
 
-    /* 3. 数奖杯 */
+    /* 3. Count trophies */
     recount_trophies();
 
     if (g_count <= 0) {
-        log_str("这个包没有奖杯集\n");
-        hold_and_exit("这个包里没有奖杯集（trophy00.trp 无效）");
+        log_str("No trophy sets in this package\n");
+        hold_and_exit("This package has no trophy set (trophy00.trp is invalid)");
         return 1;
     }
 
     api_refresh();
     load_order();
-    boot_frame("Trophy Unlocker  就绪", s_boot_font);
+    boot_frame("Trophy Unlocker  Ready", s_boot_font);
 
     log_str("entering ui\n");
     ui_run();
     log_str("ui returned\n");
 
-    /* 5. 退出：不主动销毁奖杯 context（RegisterContext 是异步的，交给系统回收），
-       也**不从 main 返回** —— 由 app_exit() 请求 shell 关闭本应用，
-       之后常驻等待，避免 libc exit 触发 CE-34878-0。 */
+    /* 5. Exit: do not destroy trophy contexts (RegisterContext is asynchronous; let the system
+       reclaim them), and **do not return from main**. app_exit() asks the shell to close the app;
+       the process then waits resident to avoid libc exit triggering CE-34878-0. */
     log_str("skip destroy (system reclaims)\n");
 
-    app_exit("Trophy Unlocker  正在退出…");
+    app_exit("Trophy Unlocker  Exiting...");
 
-    return 0;                            /* 不可达，app_exit 永不返回 */
+    return 0;                            /* Unreachable; app_exit never returns. */
 }

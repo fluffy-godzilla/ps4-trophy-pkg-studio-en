@@ -1,13 +1,13 @@
 /*
- * main.c - GoldHEN 插件入口
+ * main.c - GoldHEN plugin entry point
  *
- * 入口签名与 GoldHEN 官方 plugin_template 一致：
+ * Entry-point signatures match the official GoldHEN plugin_template:
  *   g_pluginName / g_pluginDesc / g_pluginAuth / g_pluginVersion
  *   plugin_load(argc, argv) / plugin_unload(argc, argv)
  *   module_start / module_stop
  *
- * 产物 trophy_unlocker.prx 放到 /data/GoldHEN/plugins/，
- * 并在 /data/GoldHEN/plugins.ini 里加一行：
+ * Place the built trophy_unlocker.prx in /data/GoldHEN/plugins/
+ * and add a line to /data/GoldHEN/plugins.ini:
  *   trophy_unlocker
  */
 #include <stdint.h>
@@ -19,7 +19,7 @@
 attr_public const char *g_pluginName    = "trophy_unlocker";
 attr_public const char *g_pluginDesc    = "In-game trophy unlocker (real, via NpTrophy)";
 attr_public const char *g_pluginAuth    = "";
-attr_public uint32_t    g_pluginVersion = 0x00000104;   /* 1.04：三角全解支持顺序表 + 延迟 + 断点续解 */
+attr_public uint32_t    g_pluginVersion = 0x00000104;   /* 1.04: Triangle unlock-all supports order files, delays, and resume after interruption. */
 
 int32_t attr_public plugin_load(int32_t argc, const char *argv[])
 {

@@ -1,4 +1,4 @@
-﻿# 验证 -ReferenceDir 能修好两处断掉的引用（用 PS4_Tools 真实 csproj 结构）
+﻿# Verify that -ReferenceDir fixes two broken references (using the real PS4_Tools csproj structure).
 $ErrorActionPreference = 'Stop'
 
 $tmp = Join-Path $env:TEMP ("tup-csproj-" + [guid]::NewGuid().ToString('N').Substring(0,8))
@@ -7,7 +7,7 @@ $refDir  = Join-Path $projDir 'bin\Release'
 New-Item -ItemType Directory -Path $projDir -Force | Out-Null
 New-Item -ItemType Directory -Path $refDir  -Force | Out-Null
 
-# 假的预编译 DLL，只为让脚本的 Test-Path 通过
+# Fake prebuilt DLLs, only to make the script's Test-Path check pass.
 'x' | Set-Content (Join-Path $refDir 'PS4_Tools.dll')
 'x' | Set-Content (Join-Path $refDir 'PARAM.SFO.dll')
 
@@ -60,23 +60,23 @@ namespace TrophyUnlocker
 Set-Content (Join-Path $projDir 'TrophyUnlocker.csproj') -Value $csproj -Encoding UTF8
 Set-Content (Join-Path $projDir 'Form1.cs') -Value $form -Encoding UTF8
 
-Write-Host "临时仓库: $tmp" -ForegroundColor DarkGray
+Write-Host "Temporary repository: $tmp" -ForegroundColor DarkGray
 & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'apply-patch.ps1') `
     -RepoPath $tmp -ReferenceDir $refDir
-if ($LASTEXITCODE -ne 0) { throw "执行失败 exit=$LASTEXITCODE" }
+if ($LASTEXITCODE -ne 0) { throw "Execution failed, exit=$LASTEXITCODE" }
 
 $out = Get-Content (Join-Path $projDir 'TrophyUnlocker.csproj') -Raw
 $f   = Get-Content (Join-Path $projDir 'Form1.cs') -Raw
 
-Write-Host "`n=== 校验 ===" -ForegroundColor Cyan
+Write-Host "`n=== Validation ===" -ForegroundColor Cyan
 $checks = @(
-  @{ N='PARAM.SFO HintPath 已改'; Pass = ($out -match 'PARAM\.SFO\.dll' -and $out -notmatch 'GitHub\\PS3Tools') },
-  @{ N='ProjectReference 已移除'; Pass = ($out -notmatch 'ProjectReference') },
-  @{ N='PS4_Tools 引用已加入';    Pass = ($out -match '<Reference Include="PS4_Tools">') },
-  @{ N='仍有 msbuild 命名空间';   Pass = ($out -match 'schemas\.microsoft\.com/developer/msbuild/2003') },
-  @{ N='其它 Reference 未丢失';   Pass = ($out -match 'System\.Windows\.Forms') },
-  @{ N='Form1 补丁生效';          Pass = ($f -match 'TitleIdUtil\.ForGameNpTitle\(sfo\.TitleID\)') },
-  @{ N='幂等：再跑一次';          Pass = $true }
+  @{ N='PARAM.SFO HintPath updated'; Pass = ($out -match 'PARAM\.SFO\.dll' -and $out -notmatch 'GitHub\\PS3Tools') },
+  @{ N='ProjectReference removed';   Pass = ($out -notmatch 'ProjectReference') },
+  @{ N='PS4_Tools reference added';   Pass = ($out -match '<Reference Include="PS4_Tools">') },
+  @{ N='MSBuild namespace retained';  Pass = ($out -match 'schemas\.microsoft\.com/developer/msbuild/2003') },
+  @{ N='Other references retained';   Pass = ($out -match 'System\.Windows\.Forms') },
+  @{ N='Form1 patch applied';         Pass = ($f -match 'TitleIdUtil\.ForGameNpTitle\(sfo\.TitleID\)') },
+  @{ N='Idempotence: run again';       Pass = $true }
 )
 
 $fail = 0
@@ -84,12 +84,12 @@ foreach ($c in $checks) { if ($c.Pass) { Write-Host ("  [OK]   " + $c.N) -Foregr
 
 & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'apply-patch.ps1') `
     -RepoPath $tmp -ReferenceDir $refDir | Out-Null
-if ($LASTEXITCODE -ne 0) { Write-Host '  [FAIL] 第二次执行出错' -ForegroundColor Red; $fail++ }
-else { Write-Host '  [OK]   第二次执行正常（幂等）' -ForegroundColor Green }
+if ($LASTEXITCODE -ne 0) { Write-Host '  [FAIL] Second run failed' -ForegroundColor Red; $fail++ }
+else { Write-Host '  [OK]   Second run succeeded (idempotent)' -ForegroundColor Green }
 
-Write-Host "`n=== 改写后的引用 ===" -ForegroundColor Cyan
+Write-Host "`n=== Updated references ===" -ForegroundColor Cyan
 ($out -split "`n") | Select-String -Pattern 'Reference|HintPath' | ForEach-Object { "  " + $_.Line.Trim() }
 
 Remove-Item $tmp -Recurse -Force
-if ($fail -gt 0) { Write-Host "`n失败 $fail 项" -ForegroundColor Red; exit 1 }
-Write-Host "`n全部通过" -ForegroundColor Green
+if ($fail -gt 0) { Write-Host "`n$fail checks failed" -ForegroundColor Red; exit 1 }
+Write-Host "`nAll checks passed" -ForegroundColor Green

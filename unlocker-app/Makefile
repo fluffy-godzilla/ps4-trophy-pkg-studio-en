@@ -1,23 +1,23 @@
-# Trophy Unlocker（独立 pkg 版）
+# Trophy Unlocker (standalone PKG version)
 #
-# 产物：
-#   eboot.oelf —— **SCE ELF（Orbis ELF）**，这个才是塞进 pkg 当 eboot.bin 的
-#   eboot.self —— 同名 SELF，只有 PkgTool.Core 那条流水线才用得到（这里不用）
+# Artifacts:
+#   eboot.oelf — **SCE ELF (Orbis ELF)**, used as eboot.bin in the pkg
+#   eboot.self — corresponding SELF, used only by the PkgTool.Core pipeline (not here)
 #
-# 为什么要 create-fself：
-#   ld.lld 直接出来的只是普通 ET_DYN ELF，没有 PS4 需要的 SCE 段
-#   （PT_SCE_RELA 0x61000010 / PT_SCE_PROCPARAM 0x61000001 / .sceversion …）。
-#   自己改 e_type=0xFE10 是假 SCE ELF，装进 pkg 后启动直接报
-#   CE-30045-2 / CE-41839-5（"Cannot start the application"）。
-#   create-fself 会把 ELF 正确转成 SCE ELF（-out=）与 SELF（--eboot=）。
+# Why create-fself is required:
+#   ld.lld produces a regular ET_DYN ELF without the SCE segments required by PS4
+#   (PT_SCE_RELA 0x61000010 / PT_SCE_PROCPARAM 0x61000001 / .sceversion ...).
+#   Changing e_type=0xFE10 manually creates a fake SCE ELF, which fails to start after
+#   being installed in a pkg with CE-30045-2 / CE-41839-5 ("Cannot start the application").
+#   create-fself correctly converts the ELF to SCE ELF (-out=) and SELF (--eboot=).
 #
-# 需要 OpenOrbis 工具链：export OO_PS4_TOOLCHAIN=/path/to/PS4Toolchain
+# Requires the OpenOrbis toolchain: export OO_PS4_TOOLCHAIN=/path/to/PS4Toolchain
 
 TOOLCHAIN ?= $(OO_PS4_TOOLCHAIN)
 INTDIR    := build
 
-# 直接链接官方 stub（samples/trophies 就是这么链的），不再 dlsym 猜原型
-# 界面：VideoOut 出画面，Pad 读手柄，FreeType 画中文字
+# Link the official stub directly (as in samples/trophies); do not guess prototypes with dlsym.
+# UI: VideoOut renders the screen, Pad reads the controller, FreeType renders text.
 LIBS := -lc -lkernel -lSceUserService -lSceSysmodule -lSceNpTrophy \
         -lSceVideoOut -lScePad -lSceFreeType -lSceSystemService
 
@@ -46,7 +46,7 @@ all: eboot.oelf
 $(INTDIR):
 	mkdir -p $(INTDIR)
 
-# 一条命令同时产出 SCE ELF（-out）与 SELF（--eboot），两者内容必须同源
+# One command produces both SCE ELF (-out) and SELF (--eboot); both must come from the same source.
 eboot.oelf: $(INTDIR) $(OBJS)
 	$(LD) $(OBJS) -o $(INTDIR)/unlocker.elf $(LDFLAGS)
 	$(TOOLCHAIN)/bin/$(CDIR)/create-fself -in=$(INTDIR)/unlocker.elf \

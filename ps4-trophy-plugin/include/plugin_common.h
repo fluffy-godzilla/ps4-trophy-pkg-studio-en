@@ -1,8 +1,9 @@
 /*
- * plugin_common.h - GoldHEN 插件公共定义
+ * plugin_common.h - GoldHEN plugin shared definitions
  *
- * 官方仓库里的同名文件还依赖 git_ver.h（构建时生成）。这里去掉了那部分，
- * 只保留插件真正需要的宏和 Notify，方便单独编译。
+ * The upstream file of the same name also depends on git_ver.h (generated during build).
+ * This version omits that portion and keeps only the macros and Notify required by the plugin,
+ * making standalone builds easier.
  */
 #ifndef _PLUGIN_COMMON_H_
 #define _PLUGIN_COMMON_H_
@@ -13,8 +14,8 @@
 
 #include <Common.h>          /* GoldHEN SDK：klog / OrbisNotificationRequest */
 
-/* 官方 plugin_common.h 里的定宽别名，插件模板的 module_start/module_stop
- * 签名用的就是 s32/s64，少了这组会直接编译不过 */
+/* Fixed-width aliases from the official plugin_common.h; the plugin template uses s32/s64
+ * in module_start/module_stop signatures, and compilation fails without them. */
 #define u8  uint8_t
 #define u16 uint16_t
 #define u32 uint32_t
@@ -32,8 +33,8 @@
 #define attr_module_hidden __attribute__((weak)) __attribute__((visibility("hidden")))
 #define attr_public        __attribute__((visibility("default")))
 
-/* 日志一律落文件：klog 受 -D__USE_PRINTF__ 影响会被换成 printf，看不到，
- * 而 printf 在插件里也没有输出端。文件最可靠。 */
+/* Always log to a file: -D__USE_PRINTF__ can replace klog with printf, which is not visible,
+ * and plugins have no printf output destination. File logging is most reliable. */
 void plog(const char *fmt, ...);
 
 #define debug_printf(a, args...) plog("[trophy] " a, ##args)

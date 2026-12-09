@@ -8,27 +8,30 @@ using System.Threading.Tasks;
 namespace PkgStudio
 {
     /// <summary>
-    /// 从 PS4 的 FTP（GoldHEN 内置，端口 2121）扫已安装游戏。
+    /// Scans installed games over the PS4's FTP (built into GoldHEN, port 2121).
     ///
-    /// 速度上的三个关键点：
-    ///  1. appmeta 下的目录名本身就是 Title ID，先用 CUS 前缀过滤，
-    ///     不去下载那一堆 NPXS 系统应用的 param.sfo；
-    ///  2. param.sfo 并发下载（原来一个个来，几百个游戏要等很久）；
-    ///  3. 超时 20s→12s、重试 3→2 次，小文件失败通常是真的没有。
+    /// Three key speed improvements:
+    ///  1. Directory names under appmeta are Title IDs; filter by CUS prefix first instead of
+    ///     downloading param.sfo for many NPXS system applications.
+    ///  2. Download param.sfo concurrently (sequential downloads took a long time for hundreds of games).
+    ///  3. Reduce timeout from 20s to 12s and retries from 3 to 2; failed small-file requests
+    ///     usually indicate that the file is absent.
     /// </summary>
     internal static class FtpSource
     {
         private static readonly string[] Dirs = new string[]
         {
-            // 只有 system_data/priv/appmeta 下是平铺的 param.sfo/nptitle/npbind；
-            // user/appmeta 放的是 icon0/pic1 等展示素材，取不到 SFO 会记跳过日志。
+            // Only system_data/priv/appmeta contains flat param.sfo/nptitle/npbind files;
+            // user/appmeta contains display assets such as icon0/pic1. If its SFO cannot be read,
+            // the item is logged as skipped.
             "system_data/priv/appmeta/",
-            // 外置盘游戏的元数据挂在内置盘的 external 子目录下（实测 178 个条目，
-            // 里面同样有 param.sfo）。external 这个名字不以 CUS/XDPX 开头，
-            // 必须单独作为一个根来 LIST，否则整批外置盘游戏都会被漏掉。
+            // Metadata for external-drive games is under the internal drive's external
+            // subdirectory (178 entries were observed, also containing param.sfo).
+            // "external" does not start with CUS/XDPX, so it must be LISTed as a separate root;
+            // otherwise the entire set of external-drive games is missed.
             "system_data/priv/appmeta/external/",
             "user/appmeta/",
-            // 实测 mnt/ext0/user/appmeta/ 为空且没有 SFO，已移除。
+            // Testing found mnt/ext0/user/appmeta/ empty and without SFO; it was removed.
             "mnt/ext1/user/appmeta/",
             "mnt/usb0/user/appmeta/",
             "mnt/usb1/user/appmeta/"
@@ -58,14 +61,15 @@ namespace PkgStudio
                 }
                 catch (Exception ex)
                 {
-                    log("目录不可用 " + d + " : " + ex.Message);
+                    log("Directory unavailable " + d + " : " + ex.Message);
                     continue;
                 }
 
-                // 目录名就是 Title ID。CUS 开头 = 游戏本体；
-                // XDPX 开头 = 之前生成的解锁器 —— 它的 appmeta 里 param.sfo/nptitle/npbind
-                // 齐全，npbind 的 NPWR 就指向原游戏的奖杯集，TRP 也能从 conf/<NPWR>/ 取到，
-                // 所以旧解锁器可以直接当「提取源」再出新包（原游戏 PKG 删了也不影响）。
+                // Directory name is the Title ID. CUS prefix = base game;
+                // XDPX prefix = a previously generated unlocker. Its appmeta contains param.sfo /
+                // nptitle / npbind; NPWR in npbind points to the original game's trophy set, and
+                // TRP can be fetched from conf/<NPWR>/. Thus, a legacy unlocker can be used
+                // directly as an extraction source for a new package, even if the original PKG is gone.
                 List<string> targets = new List<string>();
                 foreach (string n in names)
                 {
@@ -78,7 +82,7 @@ namespace PkgStudio
                     targets.Add(n);
                 }
 
-                log("目录 " + d + " 条目 " + names.Count + "，CUS/XDPX 开头 " + targets.Count);
+                log("Directory " + d + ": " + names.Count + " entries, " + targets.Count + " with CUS/XDPX prefix");
 
                 Parallel.ForEach(targets,
                     new ParallelOptions { MaxDegreeOfParallelism = Parallelism },
@@ -88,7 +92,7 @@ namespace PkgStudio
                         {
                             byte[] param = Download(url + n + "/param.sfo");
                             if (param == null || param.Length == 0)
-                                throw new Exception("param.sfo 取不到");
+                                throw new Exception("Could not retrieve param.sfo");
 
                             GameItem it = new GameItem();
                             it.Source = "FTP";
@@ -103,26 +107,27 @@ namespace PkgStudio
                             it.Kind = GameItem.KindOf(it.Category);
 
                             if (string.IsNullOrEmpty(it.TitleId))
-                                throw new Exception("没有 TITLE_ID");
+                                throw new Exception("TITLE_ID is missing");
 
-                            // appmeta/<TID>/param.sfo 会被已安装的补丁覆盖成 CATEGORY=gp
-                            // （APP_VER 变成补丁版本、CONTENT_ID 变 HP9000 前缀），但目录仍是
-                            // 游戏本体，nptitle/npbind 依旧指向原游戏的奖杯集。
-                            // 这里当成「已打补丁的本体」放行；PkgBuilder 会把 CATEGORY
-                            // 等长改回 gd，避免解锁器被系统当成补丁包。
+                            // appmeta/<TID>/param.sfo is overwritten by an installed patch and becomes
+                            // CATEGORY=gp (APP_VER changes to the patch version and CONTENT_ID gets an
+                            // HP9000 prefix), but the directory is still the base game, and nptitle /
+                            // npbind still point to the original game's trophy set.
+                            // Allow it as a patched base game; PkgBuilder changes CATEGORY back to gd
+                            // in place, avoiding having the system treat the unlocker as an update package.
                             string cat = (it.Category ?? "").Trim();
                             if (it.Kind == GameKind.Update
                                 && string.Equals(cat, "gp", StringComparison.OrdinalIgnoreCase))
                             {
                                 it.Kind = GameKind.Game;
-                                Log.Write("放行已打补丁的本体 " + n + " (" + it.TitleId
+                                Log.Write("Allowing patched base game " + n + " (" + it.TitleId
                                     + ", CATEGORY=gp, APP_VER=" + it.AppVer + ")");
                             }
                             else if (it.Kind != GameKind.Game)
                             {
-                                // DLC / gpn / 无法识别的类别：照旧进列表（标红不可打包），
-                                // 但补一条日志，不再无声无息
-                                Log.Write("标记不可打包 " + n + " : CATEGORY="
+                                // DLC / gp / unrecognized category: still add to the list (marked red and not packageable),
+                                // but log it instead of silently ignoring it.
+                                Log.Write("Marking as not packageable " + n + " : CATEGORY="
                                     + (it.Category ?? "?") + "（" + it.KindText + "）");
                             }
 
@@ -135,26 +140,26 @@ namespace PkgStudio
                         catch (Exception ex)
                         {
                             lock (gate) { }
-                            log("跳过 " + n + " : " + ex.Message);
+                            log("Skipping " + n + " : " + ex.Message);
                         }
                     });
             }
 
             watch.Stop();
-            Log.Write("FTP 扫描完成: " + list.Count + " 个，用时 " + watch.ElapsedMilliseconds + " ms");
-            log("扫描完成：" + list.Count + " 个，用时 " + (watch.ElapsedMilliseconds / 1000.0).ToString("0.0") + " 秒");
+            Log.Write("FTP scan complete: " + list.Count + " items in " + watch.ElapsedMilliseconds + " ms");
+            log("Scan complete: " + list.Count + " items in " + (watch.ElapsedMilliseconds / 1000.0).ToString("0.0") + " seconds");
             return list;
         }
 
-        /// <summary>打包前补齐 nptitle / npbind / trophy。</summary>
+        /// <summary>Fetches nptitle / npbind / trophy before packaging.</summary>
         public static void EnsureFiles(GameItem it, Action<string> log)
         {
             string url = it.Origin.EndsWith("/") ? it.Origin : it.Origin + "/";
 
-            // 游戏图标（做解锁器图标的底图）。只在打包时下载，扫描阶段不下线图，
-            // 免得几百个游戏各多一次 FTP 请求。
-            // 注意：icon0.png 不在 appmeta（那里只有 npbind/nptitle），而是在
-            // user/appmeta/<TID>/ 或外置盘的 user/appmeta/external/<TID>/ 下。
+            // Game icon (used as the unlocker icon background). Download only during packaging,
+            // not during scanning, to avoid an extra FTP request for each of hundreds of games.
+            // Note: icon0.png is not in appmeta (which only contains npbind/nptitle), but under
+            // user/appmeta/<TID>/ or external-drive user/appmeta/external/<TID>/.
             if (it.Icon0 == null || it.Icon0.Length == 0)
                 it.Icon0 = DownloadIcon(it, url);
 
@@ -164,25 +169,25 @@ namespace PkgStudio
             it.Nptitle = Download(url + "nptitle.dat");
             it.Npbind = Download(url + "npbind.dat");
 
-            Log.Write("补齐 " + it.TitleId + ": nptitle=" + (it.Nptitle == null ? "无" : it.Nptitle.Length + "B")
-                + " npbind=" + (it.Npbind == null ? "无" : it.Npbind.Length + "B"));
+            Log.Write("Fetched files for " + it.TitleId + ": nptitle=" + (it.Nptitle == null ? "none" : it.Nptitle.Length + "B")
+                + " npbind=" + (it.Npbind == null ? "none" : it.Npbind.Length + "B"));
 
             if (it.Npbind == null || it.Npbind.Length == 0)
-                throw new Exception("远端 " + url + " 下没有 npbind.dat（这个游戏可能没装奖杯数据）");
+                throw new Exception("npbind.dat is missing from remote " + url + " (the game may not have trophy data installed)");
             if (it.Nptitle == null || it.Nptitle.Length == 0)
-                throw new Exception("远端 " + url + " 下没有 nptitle.dat");
+                throw new Exception("nptitle.dat is missing from remote " + url);
 
             string npwr = FindNpwr(it.Npbind);
             if (npwr == null)
                 npwr = FindNpwr(it.Nptitle);
             if (npwr == null)
-                throw new Exception("npbind.dat 里找不到 NPWRxxxxx");
+                throw new Exception("Could not find NPWRxxxxx in npbind.dat");
 
             string root = it.RootUrl;
             if (string.IsNullOrEmpty(root))
-                throw new Exception("缺少 FTP 根路径（请重新扫描一次）");
+                throw new Exception("FTP root path is missing (scan again)");
 
-            // 奖杯在根目录的 /user/trophy/conf/<NPWR>/TROPHY.TRP，不在 appmeta 下面
+            // Trophies are under /user/trophy/conf/<NPWR>/TROPHY.TRP at the root, not under appmeta.
             string[] ids = new string[] { npwr, npwr + "_00" };
             foreach (string id in ids)
             {
@@ -190,24 +195,24 @@ namespace PkgStudio
                 if (t != null && t.Length > 0)
                 {
                     it.Trophy = t;
-                    Log.Write("奖杯文件取自 " + id + " (" + t.Length + "B)");
+                    Log.Write("Trophy file fetched from " + id + " (" + t.Length + "B)");
                     break;
                 }
             }
 
             if (it.Trophy == null || it.Trophy.Length == 0)
-                throw new Exception("TROPHY.TRP 取不到，试过 " + string.Join(" 和 ", ids)
-                    + "（远端 " + root + "user/trophy/conf/）");
-
-            log("已补齐 " + it.TitleId + " 的奖杯文件 (" + npwr + ")");
+                throw new Exception("Could not retrieve TROPHY.TRP; tried " + string.Join(" and ", ids)
+                    + " (remote " + root + "user/trophy/conf/)");
+            log("Fetched trophy file for " + it.TitleId + " (" + npwr + ")");
         }
 
         /// <summary>
-        /// 按 PS4 的实际存放规则找游戏封面：
-        ///   内置盘：/user/appmeta/&lt;TID&gt;/icon0.png
-        ///   扩展盘：/mnt/ext0|ext1|usbN/user/appmeta/[external/]&lt;TID&gt;/icon0.png
-        /// appmeta 目录本身没有图标，所以要先试 these 几个位置；
-        /// 全都没有（光盘版、或从没启动过、已删本体）就返回 null，由模板图标兜底。
+        /// Finds the game cover according to PS4 storage locations:
+        ///   Internal drive: /user/appmeta/&lt;TID&gt;/icon0.png
+        ///   External drive: /mnt/ext0|ext1|usbN/user/appmeta/[external/]&lt;TID&gt;/icon0.png
+        /// The appmeta directory itself has no icons, so try these locations first.
+        /// If none are found (disc version, never launched, or base game deleted), return null
+        /// so the template icon can be used as a fallback.
         /// </summary>
         private static byte[] DownloadIcon(GameItem it, string appmetaUrl)
         {
@@ -231,16 +236,16 @@ namespace PkgStudio
 
             foreach (string u in cand)
             {
-                // 只试一次：这些路径大多不存在，重试纯属浪费时间
+                // Try only once: most of these paths do not exist, so retries would waste time.
                 byte[] b = Download(u, 1);
                 if (b != null && b.Length > 512)
                 {
-                    Log.Write("图标取自 " + u + " (" + b.Length + "B)");
+                    Log.Write("Icon fetched from " + u + " (" + b.Length + "B)");
                     return b;
                 }
             }
 
-            Log.Write("没找到 " + tid + " 的 icon0.png，图标将用模板兜底");
+            Log.Write("icon0.png not found for " + tid + "; using template icon as fallback");
             return null;
         }
 
@@ -267,7 +272,7 @@ namespace PkgStudio
             return null;
         }
 
-        /// <summary>把 PS4 上的文件下载到本地；失败返回 false。</summary>
+        /// <summary>Downloads a file from the PS4; returns false on failure.</summary>
         public static bool TryDownload(string host, string remotePath, string localFile)
         {
             try
@@ -282,12 +287,12 @@ namespace PkgStudio
             }
             catch (Exception ex)
             {
-                Log.Write("下载失败 " + remotePath + " : " + ex.Message);
+                Log.Write("Download failed " + remotePath + " : " + ex.Message);
                 return false;
             }
         }
 
-        /// <summary>把本地文件上传到 PS4（GoldHEN FTP 的 STOR）。</summary>
+        /// <summary>Uploads a local file to the PS4 (GoldHEN FTP STOR).</summary>
         public static bool Upload(string host, string remotePath, string localFile)
         {
             try
@@ -308,13 +313,13 @@ namespace PkgStudio
                     s.Write(data, 0, data.Length);
                 using (FtpWebResponse resp = (FtpWebResponse)req.GetResponse())
                 {
-                    Log.Write("已上传 " + remotePath + "（" + data.Length + "B）：" + resp.StatusDescription.Trim());
+                    Log.Write("Uploaded " + remotePath + " (" + data.Length + "B): " + resp.StatusDescription.Trim());
                 }
                 return true;
             }
             catch (Exception ex)
             {
-                Log.Write("上传失败 " + remotePath + " : " + ex.Message);
+                Log.Write("Upload failed " + remotePath + " : " + ex.Message);
                 return false;
             }
         }
@@ -362,8 +367,8 @@ namespace PkgStudio
         }
 
         /// <summary>
-        /// attempts = 1 用于「试探一堆可能不存在的位置」（如找图标），
-        /// 避免每个 404 都要重试 + sleep，批量打包时白白多等几分钟。
+        /// attempts = 1 is used to probe locations that may not exist (e.g. icon paths),
+        /// avoiding retries and sleeps for every 404 and saving several minutes during batch packaging.
         /// </summary>
         private static byte[] Download(string url, int attempts)
         {

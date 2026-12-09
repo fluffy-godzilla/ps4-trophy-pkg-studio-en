@@ -8,11 +8,11 @@ namespace PkgStudio
     {
         private const string Zeros = "00000000000000000000000000000000";
 
-        /// <summary>从 pkg 文件导入：尽量只取 param.sfo，其余文件等打包时再补。</summary>
+        /// <summary>Imports a pkg file: reads only param.sfo if possible and fetches the remaining files before packaging.</summary>
         public static GameItem FromPkg(string pkgPath, string templateDir, string workRoot)
         {
             if (!File.Exists(pkgPath))
-                throw new Exception("文件不存在: " + pkgPath);
+                throw new Exception("File does not exist: " + pkgPath);
 
             FileInfo fi = new FileInfo(pkgPath);
             string work = Path.Combine(workRoot, "pkgcache", CacheKey(pkgPath, fi));
@@ -20,29 +20,29 @@ namespace PkgStudio
             string exe = Orbis.EnsureTool(templateDir, workRoot);
             string tools = Path.GetDirectoryName(exe);
 
-            Log.Write("导入 pkg: " + pkgPath + "  (" + (fi.Length / 1024 / 1024) + " MB)");
+            Log.Write("Importing pkg: " + pkgPath + "  (" + (fi.Length / 1024 / 1024) + " MB)");
 
-            // 就地读，不复制。UNC 路径和中文目录换成 orbis 能接受的写法（映射盘符 / 8.3 短名）
+            // Read in place, without copying. Rewrite UNC paths and non-ASCII directories in a form accepted by Orbis (drive mapping / 8.3 short name).
             string how;
             string srcPkg = PathHelper.ForOrbis(pkgPath, out how);
-            if (how != "原样")
-                Log.Write("路径处理(" + how + "): " + srcPkg);
+            if (how != "unchanged")
+                Log.Write("Path handling (" + how + "): " + srcPkg);
 
             Stopwatch watch = Stopwatch.StartNew();
             string sfoPath = FindFile(work, "param.sfo");
 
             if (sfoPath != null)
             {
-                Log.Write("命中缓存: " + work);
+                Log.Write("Cache hit: " + work);
             }
             else
             {
                 if (!Directory.Exists(work))
                     Directory.CreateDirectory(work);
 
-                // sce_sys 里的文件（param.sfo / nptitle.dat / npbind.dat / trophy）是 pkg 条目，
-                // 完整解包时它们落在 Sc0，Image0 才是 PFS 里的游戏本体。
-                // 所以先试 Sc0，避免为了一个小文件去读整个 PFS。
+                // Files in sce_sys (param.sfo / nptitle.dat / npbind.dat / trophy) are pkg entries.
+                // During full extraction they go to Sc0; Image0 contains the game content in PFS.
+                // Try Sc0 first to avoid reading the entire PFS for a small file.
                 string[] fileSels = new string[]
                 {
                     ":Sc0/sce_sys/param.sfo",
@@ -51,7 +51,7 @@ namespace PkgStudio
                 };
                 sfoPath = TrySelectors(exe, tools, srcPkg, work, fileSels, "file", watch);
 
-                // 2) 取整个 sce_sys 目录
+                // 2) Get the entire sce_sys directory.
                 if (sfoPath == null)
                 {
                     string[] dirSels = new string[]
@@ -63,10 +63,10 @@ namespace PkgStudio
                     sfoPath = TrySelectors(exe, tools, srcPkg, work, dirSels, "dir", watch);
                 }
 
-                // 3) 最后退回整包（慢，尤其包在网络盘上）
+                // 3) Fall back to the entire package last (slow, especially on a network drive).
                 if (sfoPath == null)
                 {
-                    Log.Write("选择性解包不可用，退回整包解压（" + (fi.Length / 1024 / 1024) + " MB，会很慢）");
+                    Log.Write("Selective extraction unavailable; falling back to full extraction (" + (fi.Length / 1024 / 1024) + " MB; this may take a while)");
                     CheckSpace(work, fi.Length + 64L * 1024 * 1024);
                     watch.Restart();
 
@@ -74,15 +74,15 @@ namespace PkgStudio
                     string outText = Orbis.Run(exe,
                         "img_extract --passcode " + Zeros + " \"" + srcPkg + "\" \"" + sub + "\"", tools);
 
-                    Log.Write("整包解压用时 " + watch.ElapsedMilliseconds + " ms，落地文件 " + CountFiles(sub));
+                    Log.Write("Full extraction took " + watch.ElapsedMilliseconds + " ms; extracted files: " + CountFiles(sub));
                     sfoPath = FindFile(work, "param.sfo");
 
                     if (sfoPath == null)
                     {
                         try { Directory.Delete(work, true); } catch { }
-                        throw new Exception("解包后找不到 param.sfo。\r\n"
-                            + "零售原包没有 passcode 解不开，只能导入 fpkg。\r\n\r\n"
-                            + "orbis-pub-cmd 输出：\r\n" + Trim(outText));
+                        throw new Exception("param.sfo not found after extraction.\r\n"
+                            + "Retail packages cannot be extracted without a passcode; only fpkg files can be imported.\r\n\r\n"
+                            + "orbis-pub-cmd output:\r\n" + Trim(outText));
                     }
                 }
             }
@@ -99,21 +99,21 @@ namespace PkgStudio
             it.AppVer = Sfo.Get(it.Param, "APP_VER");
             it.Kind = GameItem.KindOf(it.Category);
 
-            // 按文件名在全缓存里找，不假定几个文件都在同一目录（Sc0 / Image0 会分开）
+            // Search the entire cache by filename; do not assume the files share a directory (Sc0 / Image0 are separate).
             it.Nptitle = ReadFirst(work, "nptitle.dat");
             it.Npbind = ReadFirst(work, "npbind.dat");
-            it.Trophy = ReadFirst(work, "trophy*.trp");   // 不只认 trophy00（有的包是 01/02 起）
+            it.Trophy = ReadFirst(work, "trophy*.trp");   // Do not assume trophy00; some packages start at 01/02.
 
-            Log.Write("导入结果(" + watch.ElapsedMilliseconds + " ms): " + it.Title + " / " + it.TitleId
+            Log.Write("Import result (" + watch.ElapsedMilliseconds + " ms): " + it.Title + " / " + it.TitleId
                 + " / " + it.Category
-                + " / nptitle=" + (it.Nptitle == null ? "无" : it.Nptitle.Length + "B")
-                + " / npbind=" + (it.Npbind == null ? "无" : it.Npbind.Length + "B")
-                + " / trophy=" + (it.Trophy == null ? "无" : it.Trophy.Length + "B"));
+                + " / nptitle=" + (it.Nptitle == null ? "none" : it.Nptitle.Length + "B")
+                + " / npbind=" + (it.Npbind == null ? "none" : it.Npbind.Length + "B")
+                + " / trophy=" + (it.Trophy == null ? "none" : it.Trophy.Length + "B"));
 
             return it;
         }
 
-        /// <summary>打包前补齐 nptitle / npbind / trophy（导入时可能只拿了 param.sfo）。</summary>
+        /// <summary>Completes nptitle / npbind / trophy before packaging (import may have read only param.sfo).</summary>
         public static void EnsureFiles(GameItem it, string templateDir, string workRoot, Action<string> log)
         {
             if (it.FilesLoaded)
@@ -130,24 +130,24 @@ namespace PkgStudio
             string exe = Orbis.EnsureTool(templateDir, workRoot);
             string tools = Path.GetDirectoryName(exe);
 
-            // 就地读原件，不复制（包可能几十 GB）。路径按 orbis 的要求改写。
+            // Read the original in place without copying (packages may be tens of GB). Rewrite the path as required by Orbis.
             string how;
             string srcPkg = PathHelper.ForOrbis(it.Origin, out how);
-            if (how != "原样")
-                Log.Write("路径处理(" + how + "): " + srcPkg);
+            if (how != "unchanged")
+                Log.Write("Path handling (" + how + "): " + srcPkg);
 
             if (!Directory.Exists(work))
                 Directory.CreateDirectory(work);
 
             string lastExtractOutput = null;
 
-            // 缺哪几个文件就从包里挑哪几个目录取，取到就停。绝不默认整包解压：
-            // 一个 600MB 的包整包解压要等几十秒到几分钟，而 sce_sys 只有几 MB。
+            // Fetch missing files from the relevant package directories, stopping once found.
+            // Never default to full extraction: a 600 MB package can take tens of seconds to
+            // minutes to extract, while sce_sys is only a few MB.
             if (!AllFilesPresent(work))
             {
-                log("补齐 " + it.TitleId + " 的缺件…");
-
-                // Sc0 = pkg 条目（sce_sys 里的文件都在这），Image0 = PFS 本体
+                log("Fetching missing files for " + it.TitleId + "...");
+                // Sc0 = pkg entries (files in sce_sys are here), Image0 = PFS contents.
                 string[] dirSels = new string[]
                 {
                     ":Sc0/sce_sys",
@@ -167,7 +167,7 @@ namespace PkgStudio
                         lastExtractOutput = outText;
                 }
 
-                // 还缺 trophy 的话，单独按文件再试一次（有的包里只有它单独一个条目）
+                // If trophy is still missing, try the file separately (some packages have it as a standalone entry).
                 if (ReadFirst(work, "trophy*.trp") == null)
                 {
                     string[] trophySels = new string[]
@@ -188,10 +188,10 @@ namespace PkgStudio
                     }
                 }
 
-                // 前面全失败才真正整包解压（最慢，最后手段）
+                // Only perform full extraction if all previous attempts failed (slowest; last resort).
                 if (!AllFilesPresent(work))
                 {
-                    Log.Write("逐个目录都没凑齐，退回整包解压: " + srcPkg);
+                    Log.Write("Could not collect all files from individual directories; falling back to full extraction: " + srcPkg);
                     long need = new FileInfo(srcPkg).Length;
                     CheckSpace(work, need + 64L * 1024 * 1024);
 
@@ -199,7 +199,7 @@ namespace PkgStudio
                     Stopwatch w = Stopwatch.StartNew();
                     string outText = Orbis.Run(exe,
                         "img_extract --passcode " + Zeros + " \"" + srcPkg + "\" \"" + sub + "\"", tools);
-                    Log.Write("整包解压用时 " + w.ElapsedMilliseconds + " ms，落地 " + CountFiles(sub));
+                    Log.Write("Full extraction took " + w.ElapsedMilliseconds + " ms; extracted " + CountFiles(sub) + " files");
                     lastExtractOutput = outText;
                 }
             }
@@ -207,12 +207,12 @@ namespace PkgStudio
             string sfoPath = FindFile(work, "param.sfo");
             if (sfoPath == null)
             {
-                throw new Exception("解包后仍然找不到 param.sfo。\r\n"
-                    + "1) 这个包可能不是 fpkg（零售原包没有 passcode 解不开）\r\n"
-                    + "2) 或者是 orbis-pub-cmd 打不开这个路径（网络盘 \\\\主机\\... 或路径里含中文）。\r\n"
-                    + "   这种情况不用复制整个包，用 net use 映射一个盘符（如 Z:）再用 Z:\\ 打开即可。\r\n"
-                    + "3) 或磁盘空间不足，当前缓存目录 " + work + "\r\n\r\n"
-                    + "orbis-pub-cmd 输出：\r\n" + Trim(lastExtractOutput));
+                throw new Exception("param.sfo still not found after extraction.\r\n"
+                    + "1) This may not be an fpkg (retail packages cannot be extracted without a passcode).\r\n"
+                    + "2) Orbis may be unable to open this path (network share \\\\host\\... or a non-ASCII path).\r\n"
+                    + "   There is no need to copy the entire package; map a drive with net use (e.g. Z:) and open it from Z:\\ instead.\r\n"
+                    + "3) There may not be enough disk space; current cache directory: " + work + "\r\n\r\n"
+                    + "orbis-pub-cmd output:\r\n" + Trim(lastExtractOutput));
             }
 
             if (it.Param == null)
@@ -220,16 +220,15 @@ namespace PkgStudio
 
             it.Nptitle = ReadFirst(work, "nptitle.dat");
             it.Npbind = ReadFirst(work, "npbind.dat");
-            it.Trophy = ReadFirst(work, "trophy*.trp");   // 不只认 trophy00（有的包是 01/02 起）
+            it.Trophy = ReadFirst(work, "trophy*.trp");   // Do not assume trophy00; some packages start at 01/02.
 
-            if (it.Npbind == null) throw new Exception("包里没有 npbind.dat");
-            if (it.Nptitle == null) throw new Exception("包里没有 nptitle.dat");
-            // trophy 是可选的：没有 trophyNN.trp 的包走 no-trophy-trp（靠主机已有定义）
-
-            log("已补齐 " + it.TitleId);
+            if (it.Npbind == null) throw new Exception("npbind.dat is missing from the package");
+            if (it.Nptitle == null) throw new Exception("nptitle.dat is missing from the package");
+            // trophy is optional: packages without trophyNN.trp use no-trophy-trp (relying on existing console definitions).
+            log("Completed files for " + it.TitleId);
         }
 
-        /// <summary>param.sfo / nptitle / npbind / trophy 四个是否都已经在缓存里。</summary>
+        /// <summary>Checks whether all four files (param.sfo / nptitle / npbind / trophy) are in the cache.</summary>
         private static bool AllFilesPresent(string work)
         {
             return FindFile(work, "param.sfo") != null
@@ -244,7 +243,7 @@ namespace PkgStudio
             return p != null ? File.ReadAllBytes(p) : null;
         }
 
-        /// <summary>按 selector 选择性解出一部分内容，返回 orbis 的输出文本。</summary>
+        /// <summary>Extracts selected content using the selector and returns Orbis output text.</summary>
         private static string RunExtract(string exe, string tools, string pkgPath, string work,
                                          string selector, string tag, Stopwatch watch)
         {
@@ -261,26 +260,26 @@ namespace PkgStudio
             }
             catch (Exception ex)
             {
-                Log.Write("选择性解包 " + selector + " 抛异常: " + ex.Message);
+                Log.Write("Selective extraction of " + selector + " threw an exception: " + ex.Message);
                 return ex.Message;
             }
 
             int files = CountFiles(sub);
-            Log.Write("选择性解包 " + selector + " 用时 " + watch.ElapsedMilliseconds + " ms，落地 "
-                + files + " 个文件");
+            Log.Write("Selective extraction of " + selector + " took " + watch.ElapsedMilliseconds + " ms; extracted "
+                + files + " files");
 
             if (files == 0)
             {
                 string o = (outText ?? "").Trim();
                 if (o.Length > 0)
-                    Log.Write("  orbis 输出: " + (o.Length > 300 ? o.Substring(0, 300) : o));
+                    Log.Write("  Orbis output: " + (o.Length > 300 ? o.Substring(0, 300) : o));
                 else
-                    Log.Write("  orbis 没有任何输出，通常是它没能打开包（网络路径 / 中文路径 / 权限）");
+                    Log.Write("  Orbis produced no output; usually it could not open the package (network path / non-ASCII path / permissions).");
 
                 if (o.IndexOf("in_path or out_path is invalid", StringComparison.OrdinalIgnoreCase) >= 0)
                 {
-                    Log.Write("  → 它不接受这个“包路径 + 内部选择器”的组合，尝试整包解压");
-                    Log.Write("     输入: " + pkgPath + selector);
+                    Log.Write("  → This 'package path + internal selector' combination was not accepted; trying full extraction.");
+                    Log.Write("     Input: " + pkgPath + selector);
                 }
             }
 
@@ -324,7 +323,7 @@ namespace PkgStudio
             }
         }
 
-        /// <summary>缓存键：路径 + 大小 + 修改时间。换包或改文件都会自动失效。</summary>
+        /// <summary>Cache key: path + size + modification time. Replacing the package or changing the file invalidates it.</summary>
         private static string CacheKey(string path, FileInfo fi)
         {
             uint h = 2166136261u;
@@ -338,11 +337,11 @@ namespace PkgStudio
 
         private static string Trim(string s)
         {
-            if (string.IsNullOrEmpty(s)) return "(无输出)";
+            if (string.IsNullOrEmpty(s)) return "(no output)";
             return s.Length > 1200 ? s.Substring(0, 1200) : s;
         }
 
-        /// <summary>整包解压前先看空间，否则 orbis 只会默默失败。</summary>
+        /// <summary>Check available space before full extraction; otherwise Orbis fails silently.</summary>
         private static void CheckSpace(string dir, long needBytes)
         {
             string root;
@@ -358,20 +357,20 @@ namespace PkgStudio
             }
             catch (Exception ex)
             {
-                // 拿不到磁盘信息不该拦住流程，记一笔就走
-                Log.Write("读取磁盘空间失败，跳过检查: " + ex.Message);
+                // Failure to get disk information should not block the workflow; log it and continue.
+                Log.Write("Failed to read disk space; skipping check: " + ex.Message);
                 return;
             }
 
-            Log.Write("缓存盘 " + root + " 可用 " + (free / 1024 / 1024) + " MB，需要约 "
+            Log.Write("Cache drive " + root + " has " + (free / 1024 / 1024) + " MB available; approximately "
                 + (needBytes / 1024 / 1024) + " MB");
 
             if (free < needBytes)
             {
-                throw new Exception("磁盘空间不足：整包解压需要约 "
-                    + (needBytes / 1024 / 1024) + " MB，缓存盘 " + root + " 只剩 "
-                    + (free / 1024 / 1024) + " MB。\r\n"
-                    + "清理空间，或把系统临时目录改到大一点的盘再试。");
+                throw new Exception("Not enough disk space: full extraction needs approximately "
+                    + (needBytes / 1024 / 1024) + " MB, but cache drive " + root + " has only "
+                    + (free / 1024 / 1024) + " MB available.\r\n"
+                    + "Free up space or move the system temporary directory to a larger drive and try again.");
             }
         }
 

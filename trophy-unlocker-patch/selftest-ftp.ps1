@@ -1,8 +1,8 @@
-﻿# 验证 FTP / 扫描重写相关补丁：端口、多目录扫描、逐条日志、文件名 Unicode
+# Verify FTP / scan rewrite patches: port, multi-directory scanning, per-entry logging, Unicode filenames
 #
-# 样例结构刻意贴近真实源码：
-#   - newpkgid / sfo 在 backgroundWorker2_DoWork（生成 PKG 的那个方法）里
-#   - backgroundWorker1_DoWork 才是 FTP 扫描
+# The sample structure intentionally mirrors the real source:
+#   - newpkgid / sfo are in backgroundWorker2_DoWork (the method that creates the PKG)
+#   - backgroundWorker1_DoWork performs FTP scanning
 $ErrorActionPreference = 'Stop'
 $tmp = Join-Path $env:TEMP ("tup-ftp-" + [guid]::NewGuid().ToString('N').Substring(0,8))
 New-Item -ItemType Directory -Path (Join-Path $tmp 'TrophyUnlocker') -Force | Out-Null
@@ -163,50 +163,50 @@ namespace TrophyUnlocker
 '@
 
 Set-Content (Join-Path $tmp 'TrophyUnlocker\Form1.cs') -Value $form -Encoding UTF8
-Write-Host "临时仓库: $tmp" -ForegroundColor DarkGray
+Write-Host "Temporary repository: $tmp" -ForegroundColor DarkGray
 
 & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'apply-patch.ps1') -RepoPath $tmp
-if ($LASTEXITCODE -ne 0) { throw "执行失败 exit=$LASTEXITCODE" }
+if ($LASTEXITCODE -ne 0) { throw "Execution failed, exit=$LASTEXITCODE" }
 
 $p = Get-Content (Join-Path $tmp 'TrophyUnlocker\Form1.cs') -Raw
 
-Write-Host "`n=== 结构校验 ===" -ForegroundColor Cyan
+Write-Host "`n=== Structural checks ===" -ForegroundColor Cyan
 $checks = @(
-  @{ N='已无 :1337/';                Pass = ($p -notmatch ':1337/') },
-  @{ N='端口已改为 2121';            Pass = ($p -match ':2121/') },
-  @{ N='扫描 user/appmeta/';         Pass = ($p -match '"user/appmeta/"') },
-  @{ N='扫描 appmeta/';              Pass = ($p -match '"appmeta/"') },
-  @{ N='扫描 ext0 外置盘';           Pass = ($p -match '"mnt/ext0/user/appmeta/"') },
-  @{ N='DoWork 已重写';              Pass = ($p -match '补丁：扫描两个 appmeta 目录') },
-  @{ N='列表先清空';                 Pass = ($p -match '补丁：每次扫描先清空') },
-  @{ N='Items.Clear 只一次';         Pass = (([regex]::Matches($p, 'comboBox1\.Items\.Clear\(\)')).Count -eq 1) },
-  @{ N='Items.Add 有两处（回调+手动）'; Pass = (([regex]::Matches($p, 'comboBox1\.Items\.Add')).Count -ge 1) },
-  @{ N='Single 已换 FirstOrDefault'; Pass = ($p -notmatch 'gamelist\.Single\(' -and $p -match 'gamelist\.FirstOrDefault\(') },
-  @{ N='已无 splitt 下标';           Pass = ($p -notmatch 'splitt\[\d\]') },
-  @{ N='LooksLikeDir 已定义';        Pass = (([regex]::Matches($p, 'private static bool LooksLikeDir')).Count -eq 1) },
-  @{ N='LastField 已定义';           Pass = (([regex]::Matches($p, 'private static string LastField')).Count -eq 1) },
-  @{ N='按 TitleId 去重';            Pass = ($p -match 'seen\.Contains\(info\.TitleId\)') },
-  @{ N='无空 catch';                 Pass = ($p -notmatch '(?s)catch \(Exception ex\)\s*\{\s*\}') },
-  @{ N='DownloadFile 已容错';        Pass = ($p -match '补丁：失败不抛异常' -and $p -match 'return new byte\[0\];') },
-  @{ N='DownloadFile 已设超时';      Pass = ($p -match 'request\.Timeout = 20000') },
-  @{ N='DownloadFile 只剩一份';      Pass = (([regex]::Matches($p, 'private byte\[\] DownloadFile')).Count -eq 1) },
-  @{ N='DownloadFile 有重试循环';    Pass = ($p -match 'for \(int attempt = 0; attempt < 3; attempt\+\+\)') },
-  @{ N='跳过原因已可见';             Pass = ($p -match '补丁：记录跳过原因') },
-  @{ N='已注入 LogLine 方法';        Pass = ($p -match '补丁：扫描日志' -and $p -match 'trophylog\.txt') },
-  @{ N='Ctrl+M 手动添加已注入';      Pass = ($p -match '补丁：Ctrl\+M' -and $p -match 'AddGameFromFolder') },
-  @{ N='四件套查找用 GameFile';      Pass = ($p -match 'GameFile\.Find\(' -and $p -match 'Keys\.M') },
-  @{ N='面板切换已注入';             Pass = ($p -match 'private void ShowPanel\(int which\)') },
-  @{ N='LogLine 调用 >= 8 处';       Pass = (([regex]::Matches($p, 'LogLine\(')).Count -ge 8) },
-  @{ N='日志含扫描起点';             Pass = ($p -match '=== 开始扫描 appmeta ===') },
-  @{ N='日志含成功记录';             Pass = ($p -match 'LogLine\("OK   "') },
-  @{ N='TitleId 唯一化仍在';         Pass = (([regex]::Matches($p, 'TitleIdUtil\.ForGameNpTitle')).Count -eq 1) },
-  @{ N='标题默认走原路径';          Pass = ($p -match 'SfoUtil\.Enabled \? SfoUtil\.GetString') },
-  @{ N='标题按 UTF-8 重写';          Pass = ($p -match 'SfoUtil\.SetString\(') },
-  @{ N='CONTENT_ID 自检已插入';      Pass = ($p -match '补丁：CONTENT_ID 自检' -and $p -match 'seg\[1\]\.Replace') },
-  @{ N='pkg 产出检查已插入';         Pass = ($p -match 'pkg 未生成，orbis-pub-cmd 可能失败') },
-  @{ N='文件名保持原样';            Pass = ($p -match 'RemoveSpecialCharacters\(realTitle\)' -and $p -notmatch 'RemoveSpecialCharacters\(sfo\.Title\)') },
-  @{ N='newpkgid 硬编码已移除';      Pass = ($p -notmatch '"XDPX30000_00"') },
-  @{ N='大括号仍平衡';               Pass = ((([regex]::Matches($p,'\{')).Count) -eq (([regex]::Matches($p,'\}')).Count)) }
+  @{ N=':1337/ removed';                 Pass = ($p -notmatch ':1337/') },
+  @{ N='Port changed to 2121';           Pass = ($p -match ':2121/') },
+  @{ N='user/appmeta/ scanned';          Pass = ($p -match '"user/appmeta/"') },
+  @{ N='appmeta/ scanned';               Pass = ($p -match '"appmeta/"') },
+  @{ N='ext0 external drive scanned';    Pass = ($p -match '"mnt/ext0/user/appmeta/"') },
+  @{ N='DoWork rewritten';               Pass = ($p -match 'Patch: scan both appmeta directories') },
+  @{ N='List cleared before scan';       Pass = ($p -match 'Patch: clear list before each scan') },
+  @{ N='Items.Clear appears once';       Pass = (([regex]::Matches($p, 'comboBox1\.Items\.Clear\(\)')).Count -eq 1) },
+  @{ N='Items.Add present (callback + manual)'; Pass = (([regex]::Matches($p, 'comboBox1\.Items\.Add')).Count -ge 1) },
+  @{ N='Single replaced with FirstOrDefault'; Pass = ($p -notmatch 'gamelist\.Single\(' -and $p -match 'gamelist\.FirstOrDefault\(') },
+  @{ N='No splitt indexes remain';       Pass = ($p -notmatch 'splitt\[\d\]') },
+  @{ N='LooksLikeDir defined';           Pass = (([regex]::Matches($p, 'private static bool LooksLikeDir')).Count -eq 1) },
+  @{ N='LastField defined';              Pass = (([regex]::Matches($p, 'private static string LastField')).Count -eq 1) },
+  @{ N='Deduplicates by TitleId';        Pass = ($p -match 'seen\.Contains\(info\.TitleId\)') },
+  @{ N='No empty catch blocks';          Pass = ($p -notmatch '(?s)catch \(Exception ex\)\s*\{\s*\}') },
+  @{ N='DownloadFile handles failures'; Pass = ($p -match 'Patch: do not throw on failure' -and $p -match 'return new byte\[0\];') },
+  @{ N='DownloadFile timeout configured'; Pass = ($p -match 'request\.Timeout = 20000') },
+  @{ N='Only one DownloadFile method'; Pass = (([regex]::Matches($p, 'private byte\[\] DownloadFile')).Count -eq 1) },
+  @{ N='DownloadFile has retry loop';   Pass = ($p -match 'for \(int attempt = 0; attempt < 3; attempt\+\+\)') },
+  @{ N='Skip reasons are visible';      Pass = ($p -match 'Patch: log skipped entries') },
+  @{ N='LogLine method injected';       Pass = ($p -match 'Patch: scan logging' -and $p -match 'trophylog\.txt') },
+  @{ N='Ctrl+M manual add injected';     Pass = ($p -match 'Patch: Ctrl\+M' -and $p -match 'AddGameFromFolder') },
+  @{ N='GameFile used to locate four files'; Pass = ($p -match 'GameFile\.Find\(' -and $p -match 'Keys\.M') },
+  @{ N='Panel switching injected';      Pass = ($p -match 'private void ShowPanel\(int which\)') },
+  @{ N='At least 8 LogLine calls';       Pass = (([regex]::Matches($p, 'LogLine\(')).Count -ge 8) },
+  @{ N='Log contains scan start';        Pass = ($p -match '=== Starting appmeta scan ===') },
+  @{ N='Log contains success record';    Pass = ($p -match 'LogLine\("OK   "') },
+  @{ N='TitleId uniqueness retained';    Pass = (([regex]::Matches($p, 'TitleIdUtil\.ForGameNpTitle')).Count -eq 1) },
+  @{ N='Title defaults to original path'; Pass = ($p -match 'SfoUtil\.Enabled \? SfoUtil\.GetString') },
+  @{ N='Title rewritten as UTF-8';       Pass = ($p -match 'SfoUtil\.SetString\(') },
+  @{ N='CONTENT_ID validation inserted'; Pass = ($p -match 'Patch: CONTENT_ID validation' -and $p -match 'seg\[1\]\.Replace') },
+  @{ N='pkg output check inserted';      Pass = ($p -match 'pkg not generated; orbis-pub-cmd may have failed') },
+  @{ N='Filename remains unchanged';    Pass = ($p -match 'RemoveSpecialCharacters\(realTitle\)' -and $p -notmatch 'RemoveSpecialCharacters\(sfo\.Title\)') },
+  @{ N='Hard-coded newpkgid removed';    Pass = ($p -notmatch '"XDPX30000_00"') },
+  @{ N='Braces remain balanced';         Pass = ((([regex]::Matches($p,'\{')).Count) -eq (([regex]::Matches($p,'\}')).Count)) }
 )
 $fail = 0
 foreach ($c in $checks) {
@@ -214,8 +214,8 @@ foreach ($c in $checks) {
   else { Write-Host ("  [FAIL] " + $c.N) -ForegroundColor Red; $fail++ }
 }
 
-Write-Host "`n=== 文件名净化：中日韩标题 ===" -ForegroundColor Cyan
-$names = @('The Last of Us Part II', '龍が如く 極', '最后生还者 第二章', 'Game: Part 2 / Remaster?', '///', 'CON')
+Write-Host "`n=== Filename sanitization: CJK titles ===" -ForegroundColor Cyan
+$names = @('The Last of Us Part II', '龍が如く 極', 'The Last of Us Part II', 'Game: Part 2 / Remaster?', '///', 'CON')
 foreach ($n in $names) {
   $sb = New-Object System.Text.StringBuilder
   foreach ($ch in $n.ToCharArray()) {
@@ -229,12 +229,12 @@ foreach ($n in $names) {
   "  '{0}' -> '{1}'" -f $n, $out
 }
 
-Write-Host "`n=== 幂等性 ===" -ForegroundColor Cyan
+Write-Host "`n=== Idempotence ===" -ForegroundColor Cyan
 & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'apply-patch.ps1') -RepoPath $tmp | Out-Null
 $p2 = Get-Content (Join-Path $tmp 'TrophyUnlocker\Form1.cs') -Raw
-if ($p2 -eq $p) { Write-Host '  [OK]   重复执行不改动' -ForegroundColor Green }
-else { Write-Host '  [FAIL] 重复执行改坏了' -ForegroundColor Red; $fail++ }
+if ($p2 -eq $p) { Write-Host '  [OK]   Repeated execution makes no changes' -ForegroundColor Green }
+else { Write-Host '  [FAIL] Repeated execution corrupted the file' -ForegroundColor Red; $fail++ }
 
 Remove-Item $tmp -Recurse -Force
-if ($fail -gt 0) { Write-Host "`n失败 $fail 项" -ForegroundColor Red; exit 1 }
-Write-Host "`n全部通过" -ForegroundColor Green
+if ($fail -gt 0) { Write-Host "`n$fail checks failed" -ForegroundColor Red; exit 1 }
+Write-Host "`nAll checks passed" -ForegroundColor Green

@@ -3,24 +3,24 @@
 
 #include <stdint.h>
 
-/* 由 main.c 提供 */
+/* Provided by main.c */
 int api_count(void);
 int api_get(int id, char *name, int cap, int *unlocked);
-int api_get_desc(int id, char *desc, int cap);   /* 奖杯说明（TrophyDetails） */
-int api_get_grade(int id);                       /* 1白金 2金 3银 4铜，0=未知 */
+int api_get_desc(int id, char *desc, int cap);   /* Trophy description (TrophyDetails) */
+int api_get_grade(int id);                       /* 1 Platinum, 2 Gold, 3 Silver, 4 Bronze, 0 unknown */
 int api_unlock(int id);
 void api_refresh(void);
 int api_order_len(void);
 int api_order_get(int i, int *id, int *delay_sec);
 int api_user_id(void);
 
-/* 多奖杯集（合集类游戏）：npbind 里挂了几个 NPCOMMID 就有几个可选项 */
+/* Multiple trophy sets (collection games): one option per NPCOMMID in npbind. */
 int api_game_count(void);
 int api_game_cur(void);
 int api_game_info(int idx, char *commid, int cap, uint32_t *label);
-int api_switch_game(int idx);       /* 重新注册 context + 重数奖杯，0 = 成功 */
+int api_switch_game(int idx);       /* Registers the context again and recounts trophies; 0 = success */
 
-/* 进入界面主循环，用户退出时返回 */
+/* Enters the main UI loop and returns when the user exits. */
 void ui_run(void);
 
 #endif

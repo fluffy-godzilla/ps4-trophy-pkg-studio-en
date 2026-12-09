@@ -8,12 +8,14 @@ using System.Text;
 namespace PkgStudio
 {
     /// <summary>
-    /// 按需读取 PKG：只解析头部和条目表，然后只读 param.sfo / nptitle / npbind /
-    /// icon0 / trophyNN 这几个小条目，不把几十 GB 的游戏本体分配进内存。
+    /// Reads PKG entries on demand: parses only the header and entry table, then reads only the
+    /// small param.sfo / nptitle / npbind / icon0 / trophyNN entries, without allocating tens of
+    /// GB of game content in memory.
     ///
-    /// 上游 Read_PKG 会对每个条目 new byte[size]，大包里的巨型条目会 OOM，
-    /// 靠后的条目还会受 32 位 offset 影响读不到。这里保留同样的解密算法
-    /// （key3: RSA 解 key seed + AES-CBC），但只在目标条目上做。
+    /// Upstream Read_PKG allocates new byte[size] for every entry; huge entries in large
+    /// packages can cause OOM, and later entries may be unreadable due to 32-bit offsets.
+    /// This retains the same decryption algorithm (key3: RSA decrypts the key seed + AES-CBC),
+    /// but applies it only to target entries.
     /// </summary>
     internal static class PkgNeeded
     {
@@ -28,8 +30,9 @@ namespace PkgStudio
         private const int MAX_TARGET_SIZE = 64 * 1024 * 1024;
         private const int ENTRY_SIZE = 32;
 
-        // 零售 PKG key3 的 RSA 私钥，与原版 PS4_Tools.Util.PS4Keys 里的值一致。
-        // 这些字节在程序集里是 FieldRVA 的特殊值类型，反射取不到 byte[]，所以直接写死。
+        // RSA private key for retail PKG key3, matching the value in the original PS4_Tools.Util.PS4Keys.
+        // These bytes are a special FieldRVA value type in the assembly and cannot be retrieved as
+        // byte[] through reflection, so they are defined directly here.
         private const string RSA_P = "f967ad9912310c56a22e161c46b34d5b43be42a2f686968042c3c73fc342f58749339f075d6e2c04fde3e1b2ae0a0cf0c7a61ca16350c8099c5124526c5e5ebd1e2706bbbc9e94e135d46db3cb3c68dd68b3fe6ccb8d8220762363b7e96810014edcba275d01c12d805e2baf826bd884b6105286a7898eae9ae289c6f7d587fb";
         private const string RSA_Q = "d7a10f9a8bf2c91195329a8cf0d94047f568a00dbdc1fc432f65f9c3610f257754add758ac8440608d3ff3658975b5c62c511a2f1f22e4431154bec9b4c7b51b050bbc569acd4ad973685e5cfb92b78b0dfff507cab4c89b963c079e3e6b2a11f28ab18ad72e1ba5532406ed50b89067b1e241c69201ee10f061bbfbb27d4a73";
         private const string RSA_MODULUS = "d212fc335f6ddb831609628b0356273782d477853529392d526b8c4c8cfb06c1845be7d4f7bcd24e6245cd2abbd77776453655273fb3f5f98eda4befaa59aeb39bea5498d206326a58312ae0d44f90b50a7decf43a9c52672d99318e0c43e682fe0746e12e50d41f2d2f7ed908ba06b3bf2e203f4e3ffe44ffaa50435791699449158282e40f4c8d9d2cc95b1d64bf888bd4c594e76547841ee57910fb989347b97d8512a640982cf792bc951932ede890560d65c1aa78c62e54fd5f54a1f67ee5e05f61c120b4b9b4330870e4df8956ed012946775f8cb8a9f51e2eb3b9bfe009b78d28d4a6c3b81e1f07ebb4120b95b88530fddc3913d07cdc8fedf9c9a3c1";
@@ -45,12 +48,12 @@ namespace PkgStudio
             public uint Flags2;
             public uint Offset;
             public uint Size;
-            public byte[] Raw;          // 32 字节原始条目，解密时参与 SHA256
+            public byte[] Raw;          // 32-byte raw entry, included in SHA256 during decryption.
             public bool Encrypted { get { return (Flags1 & 0x80000000u) != 0; } }
             public int KeyIndex { get { return (int)((Flags2 & 0xF000u) >> 12); } }
         }
 
-        /// <summary>成功读到 param.sfo 返回 true；失败/不支持时返回 false 走原版 Read_PKG。</summary>
+        /// <summary>Returns true if param.sfo was read; returns false on failure/unsupported cases to use the original Read_PKG.</summary>
         public static bool Fill(GameItem it)
         {
             Stopwatch watch = Stopwatch.StartNew();
@@ -62,14 +65,14 @@ namespace PkgStudio
                     byte[] head = ReadAt(fs, 0, 0x40);
                     if (head == null || head.Length < 0x40
                         || head[0] != 0x7F || head[1] != 0x43 || head[2] != 0x4E || head[3] != 0x54)
-                        throw new Exception("不是 PS4 PKG（magic 不对）");
+                        throw new Exception("Not a PS4 PKG (incorrect magic)");
 
                     uint count = BE32(head, 0x10);
                     uint table = BE32(head, 0x18);
                     if (count == 0 || count > 8192)
-                        throw new Exception("条目数异常: " + count);
+                        throw new Exception("Invalid entry count: " + count);
                     if ((long)table + (long)count * ENTRY_SIZE > fs.Length)
-                        throw new Exception("条目表超出文件范围");
+                        throw new Exception("Entry table is outside the file bounds");
 
                     byte[] tableBytes = ReadAt(fs, table, checked((int)(count * ENTRY_SIZE)));
                     List<Entry> targets = new List<Entry>();
@@ -95,10 +98,10 @@ namespace PkgStudio
                             targets.Add(e);
                     }
 
-                    Log.Write("按需读取: " + (fs.Length / 1024 / 1024) + " MB / " + count + " 条目 / 命中 "
-                        + targets.Count + " 个目标条目");
+                    Log.Write("On-demand read: " + (fs.Length / 1024 / 1024) + " MB / " + count + " entries / "
+                        + targets.Count + " target entries found");
 
-                    // 只要有一个加密目标条目，就需要 ENTRY_KEYS 和 0x2400 的解密数据
+                    // If any target entry is encrypted, ENTRY_KEYS and the 0x2400 decryption data are required.
                     bool needCrypto = false;
                     foreach (Entry e in targets)
                         if (e.Encrypted) needCrypto = true;
@@ -109,9 +112,9 @@ namespace PkgStudio
                     {
                         passcodeData = PS4_Tools.Util.PS4PkgUtil.Decrypt(ReadAt(fs, 0x2400, 256));
                         if (keysEntry == null || keysEntry.Size < 2048)
-                            throw new Exception("加密包缺少 ENTRY_KEYS，无法按需解密");
+                            throw new Exception("Encrypted package is missing ENTRY_KEYS; cannot decrypt on demand");
                         byte[] keysBlob = ReadAt(fs, keysEntry.Offset, 2048);
-                        // seedDigest(32) + 7*digest(32) + 7*key(256)，取 key[3]
+                        // seedDigest(32) + 7*digest(32) + 7*key(256); use key[3].
                         byte[] encKey3 = new byte[256];
                         Buffer.BlockCopy(keysBlob, 32 + 7 * 32 + 3 * 256, encKey3, 0, 256);
                         keySeed3 = RsaDecryptKey3(encKey3);
@@ -121,19 +124,19 @@ namespace PkgStudio
                     foreach (Entry e in targets)
                     {
                         if (e.Size == 0)
-                            continue;                    // 0KB = 真的一条空数据，不等于“没读到”
+                            continue;                    // 0KB is a genuinely empty entry, not a read failure.
                         if (e.Size > MAX_TARGET_SIZE)
-                            throw new Exception("目标条目异常巨大: 0x" + e.Id.ToString("X4") + " / " + e.Size + "B");
+                            throw new Exception("Target entry is unexpectedly large: 0x" + e.Id.ToString("X4") + " / " + e.Size + "B");
 
-                        long off = e.Offset;             // 上游用 uint，大包靠后条目会错；目标条目都在前部
+                        long off = e.Offset;             // Upstream uses uint, which fails for later entries in large packages; target entries are near the beginning.
                         if (off + e.Size > fs.Length)
-                            throw new Exception("目标条目超出文件范围: 0x" + e.Id.ToString("X4"));
+                            throw new Exception("Target entry is outside the file bounds: 0x" + e.Id.ToString("X4"));
 
                         byte[] data = ReadAt(fs, off, (int)e.Size);
                         if (e.Encrypted)
                         {
                             if (e.KeyIndex != 3)
-                                throw new Exception("暂不支持按需解密 key_index=" + e.KeyIndex);
+                                throw new Exception("On-demand decryption does not support key_index=" + e.KeyIndex);
                             data = DecryptKey3(e, data, passcodeData, keySeed3);
                         }
 
@@ -171,26 +174,26 @@ namespace PkgStudio
                         it.Kind = GameItem.KindOf(it.Category);
                     }
 
-                    Log.Write("按需读取完成(" + watch.ElapsedMilliseconds + " ms): " + it.Title + " / " + it.TitleId
+                    Log.Write("On-demand read complete (" + watch.ElapsedMilliseconds + " ms): " + it.Title + " / " + it.TitleId
                         + " / param=" + Size(it.Param)
                         + " nptitle=" + Size(it.Nptitle)
                         + " npbind=" + Size(it.Npbind)
                         + " trophy=" + Size(it.Trophy)
-                        + " (共 " + (it.Trophies == null ? 0 : it.Trophies.Count) + " 个 TRP)");
+                        + " (" + (it.Trophies == null ? 0 : it.Trophies.Count) + " TRPs total)");
 
                     return it.Param != null;
                 }
             }
             catch (Exception ex)
             {
-                Log.Write("按需读取失败，退回原版 Read_PKG: " + ex.Message);
+                Log.Write("On-demand read failed; falling back to original Read_PKG: " + ex.Message);
                 return false;
             }
         }
 
         private static byte[] DecryptKey3(Entry e, byte[] data, byte[] passcodeData, byte[] keySeed)
         {
-            // 上游：对齐到 16 字节，entry 原始头(32B) + passcode 前 32B 做 SHA256
+            // Upstream: align to 16 bytes; SHA256 uses the raw entry header (32B) + first 32B of passcode.
             int aligned = (data.Length + 15) & ~15;
             byte[] buf = new byte[aligned];
             Buffer.BlockCopy(data, 0, buf, 0, data.Length);
@@ -208,7 +211,7 @@ namespace PkgStudio
             byte[] plain = new byte[aligned];
             PS4_Tools.LibOrbis.Util.Crypto.AesCbcCfb128Decrypt(plain, buf, aligned, key, iv);
 
-            // 只保留真实长度，去掉 16 字节对齐填充
+            // Keep only the actual length, removing 16-byte alignment padding.
             byte[] result = new byte[data.Length];
             Buffer.BlockCopy(plain, 0, result, 0, data.Length);
             return result;
@@ -254,7 +257,7 @@ namespace PkgStudio
                 got += n;
             }
             if (got != count)
-                throw new Exception("读取不完整 @0x" + offset.ToString("X") + " 需要 " + count + " 实际 " + got);
+                throw new Exception("Incomplete read at 0x" + offset.ToString("X") + ": expected " + count + ", got " + got);
             return buf;
         }
 
@@ -265,7 +268,7 @@ namespace PkgStudio
 
         private static string Size(byte[] b)
         {
-            return b == null ? "无" : (b.Length / 1024) + "KB";
+            return b == null ? "none" : (b.Length / 1024) + "KB";
         }
     }
 }

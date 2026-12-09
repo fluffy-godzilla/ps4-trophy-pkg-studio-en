@@ -4,8 +4,8 @@
 #include <stdio.h>
 #include <stdarg.h>
 
-/* 插件自己的日志，直接落文件 —— 不依赖 klog 是否开着、也不用抓 TCP。
- * 优先写 /data/GoldHEN/，不可写就退到 /data/。 */
+/* Plugin logging writes directly to a file — no dependence on klog or TCP capture.
+ * Prefer /data/GoldHEN/ and fall back to /data/ if it is unwritable. */
 void plog(const char *fmt, ...)
 {
     static const char *paths[] = {
@@ -28,7 +28,7 @@ void plog(const char *fmt, ...)
     fclose(f);
 }
 
-/* 来自 OSM-Made/PS4-Notify 的做法 */
+/* Approach based on OSM-Made/PS4-Notify. */
 void NotifyStatic(const char *IconUri, const char *text)
 {
     OrbisNotificationRequest Buffer;

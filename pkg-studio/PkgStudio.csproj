@@ -30,17 +30,17 @@
     <Reference Include="System.Windows.Forms" />
     <Reference Include="System.IO.Compression" />
     <Reference Include="System.IO.Compression.FileSystem" />
-    <!-- 上游仓库 bin\Release 里自带的预编译库，用来秒读 pkg 元数据 -->
+    <!-- Prebuilt libraries included in the upstream repository's bin\Release, used to read pkg metadata quickly -->
     <Reference Include="PS4_Tools">
       <HintPath>..\PS4_Tools\TrophyUnlocker\bin\Release\PS4_Tools.dll</HintPath>
       <Private>true</Private>
     </Reference>
-    <!-- PS4_Tools 的 Param 属性类型是 PARAM_SFO，定义在这个程序集里，缺了就 CS0012 -->
+    <!-- PS4_Tools' Param property type is PARAM_SFO, defined in this assembly; omitting it causes CS0012 -->
     <Reference Include="PARAM.SFO">
       <HintPath>..\PS4_Tools\TrophyUnlocker\bin\Release\PARAM.SFO.dll</HintPath>
       <Private>true</Private>
     </Reference>
-    <!-- 「连接解锁」读写 trophy_local.db 用的 SQLite 库（x86 mixed-mode，随产物分发，无需 NuGet） -->
+    <!-- SQLite library used by connected unlocking to read/write trophy_local.db (x86 mixed-mode, distributed with the artifact; no NuGet required) -->
     <Reference Include="System.Data.SQLite">
       <HintPath>native\System.Data.SQLite.dll</HintPath>
       <Private>true</Private>

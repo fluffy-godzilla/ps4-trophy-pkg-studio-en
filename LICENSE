@@ -30,7 +30,7 @@ Third-party components:
   redistribute its binaries.
 - "orbis-pub-cmd.exe" and other Sony SDK tools are proprietary Sony Computer
   Entertainment software. This repository does not include or distribute them.
-- "unlocker-app/assets/font.ttf" is **Source Han Sans SC Bold（思源黑体）**,
+- "unlocker-app/assets/font.ttf" is **Source Han Sans SC Bold**,
   copyright the Source Han Sans project authors, licensed under the
   SIL Open Font License 1.1 (https://github.com/adobe-fonts/source-han-sans).
   It may be freely redistributed and embedded under the OFL terms.

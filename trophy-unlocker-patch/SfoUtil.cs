@@ -1,23 +1,25 @@
-// SfoUtil.cs — 按 UTF-8 正确读写 PS4 param.sfo
+// SfoUtil.cs — Reads and writes PS4 param.sfo correctly as UTF-8.
 //
-// 为什么需要它：PS4 的 param.sfo 里字符串一律是 UTF-8，但 PS4_Tools 的
-// PARAM_SFO.SaveSFO() 用的是系统 ANSI 代码页（中文 Windows 上是 GBK）。
-// 于是 "Unlocker for 龍が如く" 这种标题写回去就变成乱码，XMB 和 pkg 文件名一起坏。
+// Why it is needed: strings in PS4 param.sfo are UTF-8, but PS4_Tools'
+// PARAM_SFO.SaveSFO() uses the system ANSI code page (GBK on Chinese Windows).
+// A title such as "Unlocker for a Japanese game" would be corrupted when saved, breaking
+// both the XMB display and pkg filename.
 //
-// 这里直接按 SFO 二进制结构改字段，不碰其他字节，并且写完回读校验。
+// Edit fields directly according to the SFO binary structure without touching other bytes,
+// then read back and validate the result.
 //
-// SFO 结构：
+// SFO structure:
 //   0x00 magic       u32  0x46535000 ("\0PSF")
 //   0x04 version     u32
-//   0x08 key_start   u32  键表绝对偏移
-//   0x0C data_start  u32  数据表绝对偏移
-//   0x10 count       u32  条目数
-//   0x14 起，每条 16 字节：
-//     key_offset u16（相对 key_start）
-//     fmt        u16（字符串为 0x0404）
-//     len        u32（值的实际长度，字符串含结尾 NUL）
-//     max_len    u32（分配长度）
-//     data_offset u32（相对 data_start）
+//   0x08 key_start   u32  Absolute key-table offset
+//   0x0C data_start  u32  Absolute data-table offset
+//   0x10 count       u32  Entry count
+//   From 0x14, each entry is 16 bytes:
+//     key_offset u16 (relative to key_start)
+//     fmt        u16 (0x0404 for strings)
+//     len        u32 (actual value length; strings include trailing NUL)
+//     max_len    u32 (allocated length)
+//     data_offset u32 (relative to data_start)
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -29,19 +31,19 @@ namespace TrophyUnlocker
     {
         private const uint PSF_MAGIC = 0x46535000;
 
-        // 排查开关（exe 同目录 unlocker.ini）：
-        //   sfofix=1   才重写 param.sfo 的 TITLE（默认关：实测重写会让 PS4 拒装）
-        //   cidfix=1   允许自动重建 CONTENT_ID（默认关，只记录不改）
-        // 默认两个都关 = 与 1188bf4（验证可安装的那版）行为一致。
+        // Diagnostic switches (unlocker.ini beside the exe):
+        //   sfofix=1   Rewrite TITLE in param.sfo (off by default; testing showed rewriting causes PS4 install rejection).
+        //   cidfix=1   Allow automatic CONTENT_ID reconstruction (off by default; log only).
+        // Both are off by default, matching 1188bf4 (the version verified as installable).
         private static readonly bool Disabled = (ReadIni("sfofix") != "1");
 
-        /// <summary>是否启用 param.sfo 重写。默认 false。</summary>
+        /// <summary>Whether to enable param.sfo rewriting. Default: false.</summary>
         public static bool Enabled
         {
             get { return !Disabled; }
         }
 
-        /// <summary>是否允许自动改写 CONTENT_ID。默认 false，只记录。</summary>
+        /// <summary>Whether to allow automatic CONTENT_ID rewriting. Default: false; log only.</summary>
         public static bool CidFixEnabled
         {
             get { return ReadIni("cidfix") == "1"; }
@@ -84,28 +86,28 @@ namespace TrophyUnlocker
         private static List<Entry> Parse(byte[] buf)
         {
             if (buf == null || buf.Length < 20)
-                throw new InvalidDataException("SFO 太小");
+                throw new InvalidDataException("SFO is too small");
 
             if (BitConverter.ToUInt32(buf, 0) != PSF_MAGIC)
-                throw new InvalidDataException("不是 SFO 文件");
+                throw new InvalidDataException("Not an SFO file");
 
             uint keyStart  = BitConverter.ToUInt32(buf, 8);
             uint dataStart = BitConverter.ToUInt32(buf, 12);
             uint count     = BitConverter.ToUInt32(buf, 16);
 
             if (count > 512)
-                throw new InvalidDataException("条目数异常: " + count);
+                throw new InvalidDataException("Invalid entry count: " + count);
             if (keyStart < 20 || keyStart >= buf.Length)
-                throw new InvalidDataException("key 表偏移异常");
+                throw new InvalidDataException("Invalid key-table offset");
             if (dataStart > buf.Length)
-                throw new InvalidDataException("data 表偏移异常");
+                throw new InvalidDataException("Invalid data-table offset");
 
             var list = new List<Entry>((int)count);
             for (int i = 0; i < count; i++)
             {
                 int e = 20 + i * 16;
                 if (e + 16 > buf.Length)
-                    throw new InvalidDataException("条目越界");
+                    throw new InvalidDataException("Entry out of bounds");
 
                 ushort keyOff  = BitConverter.ToUInt16(buf, e);
                 ushort fmt     = BitConverter.ToUInt16(buf, e + 2);
@@ -114,7 +116,7 @@ namespace TrophyUnlocker
 
                 long kp = (long)keyStart + keyOff;
                 if (kp >= buf.Length)
-                    throw new InvalidDataException("key 越界");
+                    throw new InvalidDataException("Key out of bounds");
 
                 int keyEnd = (int)kp;
                 while (keyEnd < buf.Length && buf[keyEnd] != 0)
@@ -122,7 +124,7 @@ namespace TrophyUnlocker
 
                 long dp = (long)dataStart + dataOff;
                 if (dp + len > buf.Length)
-                    throw new InvalidDataException("值越界: " + len);
+                    throw new InvalidDataException("Value out of bounds: " + len);
 
                 Entry ne = new Entry();
                 ne.Key = Encoding.ASCII.GetString(buf, (int)kp, keyEnd - (int)kp);
@@ -141,7 +143,7 @@ namespace TrophyUnlocker
             return Encoding.UTF8.GetString(data, 0, n);
         }
 
-        /// <summary>读取字符串字段；找不到返回 null</summary>
+        /// <summary>Reads a string field; returns null if not found.</summary>
         public static string GetString(byte[] sfo, string key)
         {
             foreach (Entry en in Parse(sfo))
@@ -152,7 +154,7 @@ namespace TrophyUnlocker
             return null;
         }
 
-        /// <summary>按 UTF-8 写入字符串字段；失败时保持原文件不变</summary>
+        /// <summary>Writes a string field as UTF-8; leaves the original file unchanged on failure.</summary>
         public static void SetString(string path, string key, string value)
         {
             if (Disabled)
@@ -161,12 +163,12 @@ namespace TrophyUnlocker
             byte[] original = File.ReadAllBytes(path);
             byte[] output = SetStringInBytes(original, key, value);
 
-            // 回读校验：结构不对就还原，绝不把坏 SFO 交给打包工具
+            // Read back and validate; restore on invalid structure, never pass a broken SFO to the packaging tool.
             try
             {
                 string back = GetString(output, key);
                 if (back != value)
-                    throw new InvalidDataException("回读不一致");
+                    throw new InvalidDataException("Read-back verification mismatch");
             }
             catch
             {
@@ -182,12 +184,12 @@ namespace TrophyUnlocker
             List<Entry> list = Parse(buf);
             int idx = list.FindIndex(x => x.Key == key);
             if (idx < 0)
-                throw new InvalidDataException("找不到字段: " + key);
+                throw new InvalidDataException("Field not found: " + key);
 
-            // 字符串值必须带结尾 NUL
+            // String values must include a trailing NUL.
             list[idx].Data = Encoding.UTF8.GetBytes(value + "\0");
 
-            // 键表和条目顺序都没动，所以 key 偏移可以原样重建
+            // The key table and entry order are unchanged, so key offsets can be reconstructed as-is.
             var keys = new MemoryStream();
             var keyOffsets = new List<ushort>(list.Count);
             foreach (Entry en in list)
@@ -216,7 +218,7 @@ namespace TrophyUnlocker
             var outp = new MemoryStream();
             var bw = new BinaryWriter(outp);
             bw.Write(PSF_MAGIC);
-            bw.Write(BitConverter.ToUInt32(buf, 4));   // version 原样保留
+            bw.Write(BitConverter.ToUInt32(buf, 4));   // Preserve version unchanged.
             bw.Write(keyStart);
             bw.Write(dataStart);
             bw.Write((uint)list.Count);

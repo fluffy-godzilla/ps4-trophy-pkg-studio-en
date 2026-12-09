@@ -5,34 +5,37 @@ using System.Text.RegularExpressions;
 namespace PkgStudio
 {
     /// <summary>
-    /// 直接用 PS4_Tools 库读 pkg —— 和原版 TrophyUnlocker 完全一样的做法。
+    /// Reads pkg files directly using the PS4_Tools library — exactly as the original TrophyUnlocker does.
     ///
-    /// 关键点：Read_PKG 返回的对象里已经带着**全部条目数据**（pkg.Entires[i].file_data），
-    /// 原版就是靠遍历条目、按 CustomName 取需要的四个文件，全程不解包、不调用 orbis-pub-cmd。
-    /// 我一开始以为它只能读元数据，白绕了一大圈去解包，这里改回原版的做法。
+    /// Key point: the object returned by Read_PKG already contains **all entry data**
+    /// (pkg.Entires[i].file_data). The original iterates over entries and gets the required
+    /// files by CustomName without extracting or calling orbis-pub-cmd.
+    /// This was initially mistaken for a metadata-only reader, leading to unnecessary extraction;
+    /// this restores the original approach.
     /// </summary>
     internal static class PkgFast
     {
-        // 条目名常量，与原版 Form1.btnPKG_Click 里逐字一致（注意 TROPHY 是两个下划线）
+        // Entry-name constants, identical to the original Form1.btnPKG_Click (note the two underscores in TROPHY).
         private const string NAME_PARAM = "PARAM_SFO";
         private const string NAME_NPTITLE = "NPTITLE_DAT";
         private const string NAME_NPBIND = "NPBIND_DAT";
         private const string NAME_ICON0 = "ICON0_PNG";
 
-        // trophy 条目名不是永远是 trophy00：实测 PROTOTYPE BIOHAZARD（CUSA06545）
-        // 只有 TROPHY__TROPHY01_TRP / TROPHY__TROPHY02_TRP，鬼泣合集、Uncharted Legacy
-        // 也带多个。写死 00 会让这些包 trophy=无，进而被判成缺件走 orbis（而 orbis 往往打不开）。
-        // 按编号匹配任意一个，全部收集（合集用），主 TRP 取编号最小的。
+        // The trophy entry is not always trophy00: testing found that PROTOTYPE BIOHAZARD
+        // (CUSA06545) contains only TROPHY__TROPHY01_TRP / TROPHY__TROPHY02_TRP; the Devil May Cry
+        // collection and Uncharted Legacy also have several. Hard-coding 00 leaves trophy null,
+        // marks these packages incomplete, and falls back to Orbis (which often cannot open them).
+        // Match any number and collect all entries (for collections); use the lowest-numbered TRP as the main one.
         private static readonly Regex ReTrophy = new Regex(@"^TROPHY__TROPHY(\d+)_TRP$", RegexOptions.IgnoreCase);
 
         public static bool Fill(GameItem it)
         {
-            // 先走按需读取：几十 GB 的包只解析条目表 + 读几个小条目，
-            // 不会因为巨型条目 OOM，也不会被 32 位 offset 影响。
+            // Try on-demand reading first: for packages of tens of GB, parse only the entry table
+            // and read a few small entries, avoiding OOM from huge entries and 32-bit offset issues.
             if (PkgNeeded.Fill(it))
                 return true;
 
-            // 按需读取不支持的加密类型 / 异常包，退回原版全量读取。
+            // Unsupported encryption types / malformed packages fall back to the original full read.
             try
             {
                 PS4_Tools.PKG.SceneRelated.Unprotected_PKG pkg =
@@ -41,7 +44,7 @@ namespace PkgStudio
                 if (pkg == null)
                     return false;
 
-                // ---- 1. 直接从条目表里取四个文件，不解包 ----
+                // ---- 1. Get the required files directly from the entry table; do not extract. ----
                 List<KeyValuePair<int, byte[]>> trophies = new List<KeyValuePair<int, byte[]>>();
                 if (pkg.Entires != null)
                 {
@@ -71,7 +74,7 @@ namespace PkgStudio
                     }
                 }
 
-                // 主 TRP 取编号最小的；全部保留给打包器按需使用
+                // Use the lowest-numbered TRP as the main one; retain all for the packager as needed.
                 if (trophies.Count > 0)
                 {
                     trophies.Sort(delegate (KeyValuePair<int, byte[]> a, KeyValuePair<int, byte[]> b)
@@ -84,7 +87,7 @@ namespace PkgStudio
                     it.Trophy = trophies[0].Value;
                 }
 
-                // ---- 2. 元数据：从 param.sfo 字节里解，用自己的解析器，不依赖库的内部结构 ----
+                // ---- 2. Metadata: parse param.sfo bytes with our own parser; do not depend on the library's internals. ----
                 if (it.Param != null)
                 {
                     string title = Sfo.Get(it.Param, "TITLE");
@@ -98,7 +101,7 @@ namespace PkgStudio
                     if (!string.IsNullOrEmpty(ver)) it.AppVer = ver;
                 }
 
-                // 兜底：库给的标题 / Content ID
+                // Fallback: title / Content ID provided by the library.
                 if (string.IsNullOrEmpty(it.Title) && !string.IsNullOrEmpty(pkg.PS4_Title))
                     it.Title = pkg.PS4_Title;
                 if (string.IsNullOrEmpty(it.ContentId) && !string.IsNullOrEmpty(pkg.Content_ID))
@@ -106,25 +109,25 @@ namespace PkgStudio
 
                 it.Kind = GameItem.KindOf(it.Category);
 
-                Log.Write("pkg 直读: " + it.Title + " / " + it.TitleId + " / " + it.Category
+                Log.Write("Direct pkg read: " + it.Title + " / " + it.TitleId + " / " + it.Category
                     + " | param=" + Size(it.Param)
                     + " nptitle=" + Size(it.Nptitle)
                     + " npbind=" + Size(it.Npbind)
                     + " trophy=" + Size(it.Trophy)
-                    + " (共 " + (it.Trophies == null ? 0 : it.Trophies.Count) + " 个 TRP)");
+                    + " (" + (it.Trophies == null ? 0 : it.Trophies.Count) + " TRPs total)");
 
                 return true;
             }
             catch (Exception ex)
             {
-                Log.Write("PS4_Tools 读取失败（" + it.Origin + "）：" + ex.Message);
+                Log.Write("PS4_Tools read failed (" + it.Origin + "): " + ex.Message);
                 return false;
             }
         }
 
         private static string Size(byte[] b)
         {
-            return b == null ? "无" : (b.Length / 1024) + "KB";
+            return b == null ? "none" : (b.Length / 1024) + "KB";
         }
     }
 }

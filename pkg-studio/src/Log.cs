@@ -4,7 +4,7 @@ using System.Text;
 
 namespace PkgStudio
 {
-    /// <summary>写日志到 exe 同目录的 pkgstudio.log —— 出问题时直接看这个文件。</summary>
+    /// <summary>Writes logs to pkgstudio.log beside the exe; check this file if something goes wrong.</summary>
     internal static class Log
     {
         private static readonly object Gate = new object();
@@ -30,7 +30,7 @@ namespace PkgStudio
             }
             catch
             {
-                // 日志失败绝不能影响主流程
+                // A logging failure must never affect the main workflow.
             }
         }
 

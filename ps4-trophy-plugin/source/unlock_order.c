@@ -5,8 +5,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* 顺序文件放在 /data/GoldHEN 下（这个目录一定存在，GoldHEN 自己的 plugins 就在里面）。
- * 不建子目录，避免依赖可能没有的 mkdir 符号。 */
+/* The order file is stored under /data/GoldHEN (this directory always exists; GoldHEN's own
+ * plugins are there). Do not create a subdirectory, to avoid depending on a possibly unavailable mkdir symbol. */
 #define UO_DIR "/data/GoldHEN"
 
 static unsigned int rd32(const unsigned char *p)
@@ -21,9 +21,9 @@ static int order_path(char *buf, int len, const char *tid)
     return 0;
 }
 
-/* param.sfo 是小端：magic 0x46535000（\0PSF）
- * 头 20 字节：magic, version, key_start, data_start, count
- * 每项 16 字节：key_off(u16), fmt(u16), len(u32), maxlen(u32), data_off(u32)
+/* param.sfo is little-endian: magic 0x46535000 (\0PSF)
+ * 20-byte header: magic, version, key_start, data_start, count
+ * 16 bytes per entry: key_off(u16), fmt(u16), len(u32), maxlen(u32), data_off(u32)
  */
 int uo_title_id(char *out, int len)
 {
@@ -32,13 +32,13 @@ int uo_title_id(char *out, int len)
     for (int k = 0; k < 1; k++) {
         FILE *f = fopen(paths[k], "rb");
         if (!f) {
-            debug_printf("title_id: 打不开 %s\n", paths[k]);
+            debug_printf("title_id: could not open %s\n", paths[k]);
             continue;
         }
 
         unsigned char hdr[20];
         if (fread(hdr, 1, sizeof(hdr), f) != sizeof(hdr) || rd32(hdr) != 0x46535000u) {
-            debug_printf("title_id: 不是 param.sfo\n");
+            debug_printf("title_id: not a param.sfo file\n");
             fclose(f);
             continue;
         }
@@ -116,7 +116,7 @@ int uo_load(const char *tid, int *ids, int *delays, int max)
 
     FILE *f = fopen(path, "r");
     if (!f) {
-        debug_printf("order: %s 不存在，按默认顺序解锁\n", path);
+        debug_printf("order: %s does not exist; using default unlock order\n", path);
         return 0;
     }
 
@@ -148,7 +148,7 @@ int uo_load(const char *tid, int *ids, int *delays, int max)
     }
 
     fclose(f);
-    debug_printf("order: 读到 %d 条 (%s)\n", n, path);
+    debug_printf("order: read %d entries (%s)\n", n, path);
     return n;
 }
 
@@ -160,24 +160,24 @@ int uo_write_template(const char *tid, int count, int default_delay_ms)
     char path[256];
     order_path(path, (int)sizeof(path), tid);
 
-    /* 已经存在就不动它，免得把手改的顺序覆盖掉 */
+    /* Leave an existing file untouched to avoid overwriting a manually edited order. */
     FILE *chk = fopen(path, "r");
     if (chk) {
         fclose(chk);
-        debug_printf("order: %s 已存在，不覆盖\n", path);
+        debug_printf("order: %s already exists; not overwriting\n", path);
         return 1;
     }
 
     FILE *f = fopen(path, "w");
     if (!f) {
-        debug_printf("order: 写不了 %s\n", path);
+        debug_printf("order: cannot write %s\n", path);
         return -1;
     }
 
-    fprintf(f, "# %s 的奖杯解锁顺序\n", tid);
-    fprintf(f, "# 一行一个：奖杯ID,延迟毫秒（延迟 = 解锁这个之后等多久做下一个）\n");
-    fprintf(f, "# 0 号是白金，默认放在最后；想改顺序直接改这个文件，下次「批量解锁」生效\n");
-    fprintf(f, "# 想跳过某个奖杯，把那一行删掉或前面加 #\n");
+    fprintf(f, "# Trophy unlock order for %s\n", tid);
+    fprintf(f, "# One entry per line: trophy ID,delay in milliseconds (how long to wait after unlocking this before the next)\n");
+    fprintf(f, "# Trophy 0 is Platinum and is last by default; edit this file to change the order for the next unlock-all operation.\n");
+    fprintf(f, "# To skip a trophy, delete its line or add # at the beginning.\n");
 
     for (int id = 1; id < count; id++)
         fprintf(f, "%d,%d\n", id, default_delay_ms);
@@ -187,6 +187,6 @@ int uo_write_template(const char *tid, int count, int default_delay_ms)
 
     fclose(f);
 
-    debug_printf("order: 已生成模板 %s（%d 条，延迟 %d ms）\n", path, count, default_delay_ms);
+    debug_printf("order: generated template %s (%d entries, %d ms delay)\n", path, count, default_delay_ms);
     return 0;
 }

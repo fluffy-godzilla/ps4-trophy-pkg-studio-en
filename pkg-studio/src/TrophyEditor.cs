@@ -12,30 +12,35 @@ using System.Windows.Forms;
 namespace PkgStudio
 {
     /// <summary>
-    /// 「连接解锁」工具：直连 PS4 的 GoldHEN FTP，读取 trophy_local.db，
-    /// 给指定奖杯写入解锁状态与自定义时间戳。
+    /// "Connected Unlocking" tool: connects directly to the PS4's GoldHEN FTP, reads
+    /// trophy_local.db, and writes the unlock state and a custom timestamp for selected trophies.
     ///
-    /// ★ 安全规则（实测验证，见项目日志 2026-11-26）：
-    ///   只改 tbl_trophy_flag 的 unlocked / time_unlocked / time_unlocked_uc，
-    ///   以及 tbl_trophy_title 的进度统计 5 个字段。
-    ///   绝不改 revision / conf_file_revision / title / instsrc_digest 等身份字段——
-    ///   改了服务会判定记录与 conf/img 不符，整体重建（第一次实验就是这样失败的）。
-    ///   实测：只改上述字段，重启 + 打开奖杯页后均保持，UI 显示自定义时间。
+    /// ★ Safety rules (verified in testing; see project log dated 2026-11-26):
+    ///   Modify only unlocked / time_unlocked / time_unlocked_uc in tbl_trophy_flag,
+    ///   and the five progress-statistic fields in tbl_trophy_title.
+    ///   Never modify identity fields such as revision / conf_file_revision / title /
+    ///   instsrc_digest: the service will detect a mismatch with conf/img and rebuild everything
+    ///   (the first experiment failed this way).
+    ///   Testing confirmed that changing only the fields above persists after a reboot and
+    ///   opening the trophy screen; the UI shows the custom timestamps.
     ///
-    /// ★ 写入后必须完整重启 PS4（关机再开），且**绝对不要先启动这个游戏**。
-    ///   实测（2026-11-26 Flower / NPWR05426_00）：写完 db 后进了游戏找奖杯，
-    ///   游戏启动瞬间按 trophy.img 的旧状态重建了奖杯数据，67 秒内把统计清回 0%；
-    ///   同样的写入 + 完整重启（不碰游戏）就保持 100%。
-    ///   原因：进游戏会触发主机初始化/重写 trophy data 卷，而它取的是内存里 img 的现状。
-    ///   同理，只切到奖杯应用而不重启也可能被内存缓存覆盖——重启是唯一可靠路径。
+    /// ★ After writing, fully restart the PS4 (shut down and power on) and **do not launch this game first**.
+    ///   Testing (2026-11-26, Flower / NPWR05426_00): after writing the db, entering the game
+    ///   to view trophies caused the game to rebuild trophy data from the old trophy.img state,
+    ///   resetting statistics to 0% within 67 seconds. The same write followed by a full reboot
+    ///   (without touching the game) preserved 100%.
+    ///   Launching the game triggers initialization / rewriting of the trophy data volume using
+    ///   the current in-memory img. Similarly, opening the trophy application without rebooting
+    ///   may be overwritten by the memory cache; a reboot is the only reliable method.
     ///
-    /// ★ 写入前必定在 /data/trophy_bak/ 留 .bak 备份；只处理用户明确选中的游戏/奖杯。
-    /// ★ 不改 trophy.img（加密卷），不连 PSN（服务器是最终裁决）。
+    /// ★ Before writing, always creates a .bak backup in /data/trophy_bak/; only processes
+    ///   games/trophies explicitly selected by the user.
+    /// ★ Does not modify trophy.img (encrypted volume) or connect to PSN (whose servers are authoritative).
     /// </summary>
     internal class TrophyEditor : Form
     {
         private const string DB_REMOTE = "/user/home/10000000/trophy/db/trophy_local.db";
-        /// <summary>备份统一放这里，方便一次性删除（不进奖杯目录，避免和系统文件混在一起）。</summary>
+        /// <summary>Backups are kept here for easy cleanup; this is outside the trophy directory so they are not mixed with system files.</summary>
         private const string BACKUP_DIR = "/data/trophy_bak";
         private static readonly string[] UIDS = { "10000000", "10000002", "10000004", "1d8fccf0" };
 
@@ -53,9 +58,9 @@ namespace PkgStudio
         private ToolStripStatusLabel lblStatus;
         private TextBox txtLog;
 
-        private string localDb;                 // 拉下来的 db 本地副本
-        private string selectedNp;              // 当前选中的 trophy_title_id
-        private bool dirty;                     // 是否有未写回的改动
+        private string localDb;                 // Local copy of the downloaded db.
+        private string selectedNp;              // Currently selected trophy_title_id.
+        private bool dirty;                     // Whether there are unsaved changes.
 
         private class TrophyRow
         {
@@ -63,9 +68,9 @@ namespace PkgStudio
             public string Grade;
             public string Title;
             public bool Unlocked;
-            public string Time;       // PS4 格式 "2024-03-15T12:34:56.00Z"
-            public string Revision;   // 只读，展示用
-            // 读取时主机上的原始状态：勾了「已解锁不覆盖时间」就靠它判断要不要跳过
+            public string Time;       // PS4 format "2024-03-15T12:34:56.00Z".
+            public string Revision;   // Read-only, for display.
+            // Original console state when read; used to decide whether to skip when the "do not overwrite" option is checked.
             public bool OrigUnlocked;
             public string OrigTime;
         }
@@ -73,7 +78,7 @@ namespace PkgStudio
 
         public TrophyEditor(string host)
         {
-            Text = "连接解锁 · PS4 奖杯时间戳编辑";
+            Text = "Connected Unlocking · PS4 Trophy Timestamp Editor";
             ClientSize = new Size(1060, 720);
             MinimumSize = new Size(1076, 760);
             StartPosition = FormStartPosition.CenterScreen;
@@ -81,14 +86,14 @@ namespace PkgStudio
 
             BuildUi();
             if (!string.IsNullOrWhiteSpace(host)) txtHost.Text = host.Trim();
-            Log("提示：先点「连接并读取」，选游戏 → 选奖杯 → 填时间 → 写入 PS4");
-            Log("安全：只改解锁状态和时间，不动身份字段；备份统一放 " + BACKUP_DIR + "/");
-            Log("重要：写入后要完整重启 PS4，重启前别启动该游戏，否则进度会被清回 0");
+            Log("Tip: click \"Connect and Read\", select a game → select trophies → enter a time → write to the PS4");
+            Log("Safety: only unlock states and timestamps are changed; identity fields are untouched. Backups are stored in " + BACKUP_DIR + "/");
+            Log("Important: fully restart the PS4 after writing. Do not launch the game first, or progress will reset to 0.");
         }
 
         private void BuildUi()
         {
-            // ---- 顶栏：IP + 连接 ----
+            // ---- Top bar: IP + connection ----
             Panel top = new Panel();
             top.Dock = DockStyle.Top;
             top.Height = 52;
@@ -97,11 +102,11 @@ namespace PkgStudio
 
             Label ipLabel = new Label { Text = "PS4 IP", AutoSize = true, Location = new Point(14, 15) };
             txtHost = new TextBox { Text = "192.168.1.10", Width = 140, Location = new Point(62, 11), BorderStyle = BorderStyle.FixedSingle };
-            btnConnect = MakeBtn("连接并读取", false);
+            btnConnect = MakeBtn("Connect and Read", false);
             btnConnect.Location = new Point(212, 8);
             btnConnect.Click += OnConnect;
 
-            Button btnRefresh = MakeBtn("重新读取", false);
+            Button btnRefresh = MakeBtn("Read Again", false);
             btnRefresh.Location = new Point(330, 8);
             btnRefresh.Click += delegate { if (File.Exists(localDb)) LoadGames(); else OnConnect(null, null); };
 
@@ -110,13 +115,13 @@ namespace PkgStudio
             top.Controls.Add(btnConnect);
             top.Controls.Add(btnRefresh);
 
-            // ---- 主体：左游戏列表 / 中奖杯表 / 右时间编辑 ----
+            // ---- Main: game list on left / trophy table in center / time editor on right ----
             Panel body = new Panel();
             body.Dock = DockStyle.Fill;
             body.Padding = new Padding(12, 8, 12, 8);
 
-            // ---- 左侧：FTP 扫到的奖杯集列表 ----
-            Label gameLbl = new Label { Text = "游戏（奖杯集）", AutoSize = true, Location = new Point(14, 8) };
+            // ---- Left: trophy sets found over FTP ----
+            Label gameLbl = new Label { Text = "Games (Trophy Sets)", AutoSize = true, Location = new Point(14, 8) };
             lstGame = new ListBox();
             lstGame.Location = new Point(14, 30);
             lstGame.Size = new Size(252, 570);
@@ -127,7 +132,7 @@ namespace PkgStudio
             body.Controls.Add(gameLbl);
             body.Controls.Add(lstGame);
 
-            // ---- 中间：奖杯明细 ----
+            // ---- Center: trophy details ----
             grid = new DataGridView();
             grid.Location = new Point(276, 30);
             grid.Size = new Size(474, 570);
@@ -140,60 +145,60 @@ namespace PkgStudio
             grid.BackgroundColor = Color.White;
             grid.BorderStyle = BorderStyle.FixedSingle;
             grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "id", HeaderText = "ID", Width = 40 });
-            grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "grade", HeaderText = "等级", Width = 42 });
-            grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "title", HeaderText = "奖杯名称", Width = 180 });
-            grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "unlocked", HeaderText = "状态", Width = 56 });
-            grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "time", HeaderText = "解锁时间 (UTC)", Width = 136 });
+            grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "grade", HeaderText = "Grade", Width = 42 });
+            grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "title", HeaderText = "Trophy Name", Width = 180 });
+            grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "unlocked", HeaderText = "Status", Width = 56 });
+            grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "time", HeaderText = "Unlock Time (UTC)", Width = 136 });
             grid.SelectionChanged += OnRowSelected;
             body.Controls.Add(grid);
 
-            // 右侧编辑区
+            // Right-side editor
             int rx = 762;
-            Label editLbl = new Label { Text = "时间编辑（本机时区，写入自动转 UTC）", AutoSize = true, Location = new Point(rx, 30) };
+            Label editLbl = new Label { Text = "Edit Time (local time zone; converted to UTC when written)", AutoSize = true, Location = new Point(rx, 30) };
             body.Controls.Add(editLbl);
 
-            Label dateLbl = new Label { Text = "日期", AutoSize = true, Location = new Point(rx, 64) };
+            Label dateLbl = new Label { Text = "Date", AutoSize = true, Location = new Point(rx, 64) };
             dtp = new DateTimePicker { Format = DateTimePickerFormat.Short, Location = new Point(rx + 46, 60), Width = 150 };
             body.Controls.Add(dateLbl);
             body.Controls.Add(dtp);
 
-            Label timeLbl = new Label { Text = "时间", AutoSize = true, Location = new Point(rx, 98) };
+            Label timeLbl = new Label { Text = "Time", AutoSize = true, Location = new Point(rx, 98) };
             txtTime = new TextBox { Text = "12:34:56", Width = 100, Location = new Point(rx + 46, 94), BorderStyle = BorderStyle.FixedSingle };
             body.Controls.Add(timeLbl);
             body.Controls.Add(txtTime);
 
-            Label fmtLbl = new Label { Text = "格式 HH:mm:ss（24小时制）", AutoSize = true, ForeColor = Color.Gray, Location = new Point(rx + 152, 98) };
+            Label fmtLbl = new Label { Text = "Format HH:mm:ss (24-hour)", AutoSize = true, ForeColor = Color.Gray, Location = new Point(rx + 152, 98) };
             body.Controls.Add(fmtLbl);
 
-            btnApplyTime = MakeBtn("应用到选中奖杯", true);
+            btnApplyTime = MakeBtn("Apply to Selected Trophy", true);
             btnApplyTime.Location = new Point(rx, 136);
             btnApplyTime.Click += OnApplyTime;
             body.Controls.Add(btnApplyTime);
 
-            chkPlatinum = new CheckBox { Text = "白金杯也可解锁（谨慎）", AutoSize = true, Location = new Point(rx, 178), Checked = false };
+            chkPlatinum = new CheckBox { Text = "Allow Platinum Unlock (use caution)", AutoSize = true, Location = new Point(rx, 178), Checked = false };
             body.Controls.Add(chkPlatinum);
 
             chkKeepTime = new CheckBox();
-            chkKeepTime.Text = "已解锁不覆盖时间（保留原有时间）";
+            chkKeepTime.Text = "Do not overwrite time for unlocked trophies (keep existing time)";
             chkKeepTime.AutoSize = true;
             chkKeepTime.Checked = true;
             chkKeepTime.Location = new Point(rx, 204);
             chkKeepTime.CheckedChanged += delegate { RedrawRows(); };
             body.Controls.Add(chkKeepTime);
 
-            btnImport = MakeBtn("导入时间 CSV…", false);
+            btnImport = MakeBtn("Import Times from CSV...", false);
             btnImport.Location = new Point(rx, 234);
             btnImport.Click += OnImport;
             body.Controls.Add(btnImport);
 
             Label tips = new Label();
-            tips.Text = "CSV 每行：ID,YYYY-MM-DD HH:mm:ss\n1,2024-03-15 12:34:56\n2,2024-03-16 09:00:00\n\n首行可作表头，自动跳过。\n时间按本机时区，写入转 UTC。\n白金默认跳过，勾选后可解。\n浅蓝行 = 原本已解锁。";
+            tips.Text = "CSV format (one per line): ID,YYYY-MM-DD HH:mm:ss\n1,2024-03-15 12:34:56\n2,2024-03-16 09:00:00\n\nA header row is allowed and skipped automatically.\nTime uses local time zone and is converted to UTC when written.\nPlatinum is skipped by default; check the option to allow it.\nLight blue row = already unlocked.";
             tips.Location = new Point(rx, 274);
             tips.Size = new Size(290, 140);
             tips.ForeColor = Color.FromArgb(70, 78, 90);
             body.Controls.Add(tips);
 
-            btnWrite = MakeBtn("写入 PS4（自动备份）", true);
+            btnWrite = MakeBtn("Write to PS4 (Auto Backup)", true);
             btnWrite.Location = new Point(rx, 424);
             btnWrite.Size = new Size(290, 42);
             btnWrite.Click += OnWrite;
@@ -212,7 +217,7 @@ namespace PkgStudio
             Controls.Add(top);
 
             StatusStrip status = new StatusStrip();
-            lblStatus = new ToolStripStatusLabel("就绪");
+            lblStatus = new ToolStripStatusLabel("Ready");
             status.Items.Add(lblStatus);
             Controls.Add(status);
         }
@@ -248,13 +253,13 @@ namespace PkgStudio
 
         private void Status(string s)
         {
-            // ToolStripStatusLabel 不是 Control，没有 InvokeRequired——用 Form 自己判断
+            // ToolStripStatusLabel is not a Control and has no InvokeRequired; use the Form to check instead.
             if (!IsHandleCreated) return;
             if (InvokeRequired) { BeginInvoke(new Action(() => lblStatus.Text = s)); return; }
             lblStatus.Text = s;
         }
 
-        /// <summary>必须在 UI 线程弹窗；后台线程调用时切回 UI 线程。</summary>
+        /// <summary>Dialogs must be shown on the UI thread; switches back to it when called from a background thread.</summary>
         private void ShowError(string msg, string title)
         {
             if (InvokeRequired) { BeginInvoke(new Action(() => MessageBox.Show(this, msg, title, MessageBoxButtons.OK, MessageBoxIcon.Error))); return; }
@@ -297,7 +302,7 @@ namespace PkgStudio
                 src.CopyTo(dst);
             using (FtpWebResponse resp = (FtpWebResponse)r.GetResponse())
                 if (resp.StatusCode != FtpStatusCode.CommandOK && resp.StatusCode != FtpStatusCode.ClosingData)
-                    throw new Exception("上传返回 " + resp.StatusCode);
+                    throw new Exception("Upload returned " + resp.StatusCode);
         }
 
         private static bool FtpExists(string host, string remote)
@@ -311,7 +316,7 @@ namespace PkgStudio
             catch { return false; }
         }
 
-        /// <summary>创建目录；已存在时多数 FTP 返回 550，直接忽略。</summary>
+        /// <summary>Creates a directory; most FTP servers return 550 if it already exists, which is ignored.</summary>
         private static void FtpMkdir(string host, string remoteDir)
         {
             try
@@ -322,7 +327,7 @@ namespace PkgStudio
             catch { }
         }
 
-        /// <summary>找一个存在 trophy/db 目录的 uid（多数机器是 10000000）。</summary>
+        /// <summary>Finds a uid with a trophy/db directory (usually 10000000).</summary>
         private string FindUid(string host)
         {
             foreach (string uid in UIDS)
@@ -337,52 +342,52 @@ namespace PkgStudio
                 }
                 catch { }
             }
-            throw new Exception("在 " + UIDS.Length + " 个用户目录下都没找到 trophy_local.db");
+            throw new Exception("trophy_local.db was not found in any of the " + UIDS.Length + " user directories");
         }
 
-        // ---------------- 连接 / 读取 ----------------
+        // ---------------- Connect / Read ----------------
         private void OnConnect(object sender, EventArgs e)
         {
             string host = txtHost.Text.Trim();
-            if (host.Length == 0) { MessageBox.Show("先填 PS4 的 IP", "连接解锁"); return; }
+            if (host.Length == 0) { MessageBox.Show("Enter the PS4 IP address first", "Connected Unlocking"); return; }
 
             btnConnect.Enabled = false;
-            Status("连接中…");
+            Status("Connecting...");
             Task.Run(() =>
             {
                 try
                 {
                     string uid = FindUid(host);
-                    Log("找到用户目录: " + uid);
+                    Log("Found user directory: " + uid);
 
                     string tmp = Path.Combine(Path.GetTempPath(), "pkgstudio", "trophy_edit");
                     Directory.CreateDirectory(tmp);
                     string local = Path.Combine(tmp, "trophy_local.db");
                     FtpDownload(host, "/user/home/" + uid + "/trophy/db/trophy_local.db", local);
-                    Log("已下载 trophy_local.db (" + new FileInfo(local).Length + " 字节)");
+                    Log("Downloaded trophy_local.db (" + new FileInfo(local).Length + " bytes)");
 
                     BeginInvoke(new Action(() =>
                     {
-                        // ★ UI 线程的回调异常必须自己吞掉，否则 WinForms 直接崩进程（闪退）
+                        // ★ Exceptions in UI-thread callbacks must be caught here; otherwise WinForms crashes the process.
                         try
                         {
                             localDb = local;
                             dirty = false;
                             LoadGames();
-                            Status("已连接 " + host + " · " + uid);
+                            Status("Connected to " + host + " · " + uid);
                         }
                         catch (Exception ex)
                         {
-                            Log("读取奖杯库失败: " + ex.Message);
-                            Status("读取失败");
-                            ShowError("读取奖杯库失败：\n" + ex.Message + "\n\n详细见窗口右下日志。", "读取失败");
+                            Log("Failed to read trophy database: " + ex.Message);
+                            Status("Read failed");
+                            ShowError("Failed to read trophy database:\n" + ex.Message + "\n\nSee the log at the lower right.", "Read failed");
                         }
                     }));
                 }
                 catch (Exception ex)
                 {
-                    Log("连接失败: " + ex.Message);
-                    BeginInvoke(new Action(() => { Status("连接失败"); ShowError(ex.Message, "连接失败"); }));
+                    Log("Connection failed: " + ex.Message);
+                    BeginInvoke(new Action(() => { Status("Connection failed"); ShowError(ex.Message, "Connection failed"); }));
                 }
                 finally { BeginInvoke(new Action(() => btnConnect.Enabled = true)); }
             });
@@ -406,7 +411,7 @@ namespace PkgStudio
                     lstGame.Items.Add(new GameEntry(np, name + "  " + u + "/" + n));
                 }
             }
-            Log("读取到 " + lstGame.Items.Count + " 个奖杯集");
+            Log("Read " + lstGame.Items.Count + " trophy sets");
             if (lstGame.Items.Count > 0) lstGame.SelectedIndex = 0;
         }
 
@@ -433,7 +438,8 @@ namespace PkgStudio
             rows.Clear();
             using (Sqlite3 db = new Sqlite3(localDb, true))
             {
-                // 用参数化不现实（get_table 只吃整条 SQL），np 来自 db 自身，安全
+                // Parameterization is not practical (get_table accepts only complete SQL statements);
+                // np comes from the database itself and is safe.
                 var t = db.Query("SELECT trophyid, grade, title, unlocked, time_unlocked, revision " +
                                  "FROM tbl_trophy_flag WHERE trophy_title_id='" + Esc(selectedNp) + "' ORDER BY trophyid");
                 for (int i = 1; i < t.Count; i++)
@@ -451,12 +457,12 @@ namespace PkgStudio
                     };
                     rows.Add(r);
                     int idx = grid.Rows.Add(r.TrophyId.ToString(), r.Grade, r.Title,
-                        r.Unlocked ? "已解锁" : "未解锁", r.Unlocked ? ToLocal(r.Time) : "");
-                    // 原本就解锁的杯涂成浅蓝：勾了「已解锁不覆盖时间」时这些会被保护
+                        r.Unlocked ? "Unlocked" : "Locked", r.Unlocked ? ToLocal(r.Time) : "");
+                    // Highlight already-unlocked trophies in light blue; they are protected when "do not overwrite" is checked.
                     if (r.OrigUnlocked) grid.Rows[idx].DefaultCellStyle.BackColor = Color.FromArgb(232, 240, 254);
                 }
             }
-            Status("已载入 " + rows.Count + " 个奖杯");
+            Status("Loaded " + rows.Count + " trophies");
         }
 
         private static string Esc(string s) { return (s ?? "").Replace("'", "''"); }
@@ -465,15 +471,15 @@ namespace PkgStudio
         {
             switch (g)
             {
-                case "1": return "白金";
-                case "2": return "金";
-                case "3": return "银";
-                case "4": return "铜";
+                case "1": return "Platinum";
+                case "2": return "Gold";
+                case "3": return "Silver";
+                case "4": return "Bronze";
                 default: return g;
             }
         }
 
-        /// <summary>PS4 存的 UTC 字符串 → 本机时间显示</summary>
+        /// <summary>Converts a UTC string stored by PS4 to local time for display.</summary>
         private static string ToLocal(string utc)
         {
             DateTime d;
@@ -500,35 +506,35 @@ namespace PkgStudio
             }
         }
 
-        // ---------------- 时间应用 / 导入 ----------------
+        // ---------------- Apply time / Import ----------------
         private void OnApplyTime(object sender, EventArgs e)
         {
-            if (grid.SelectedRows.Count == 0) { MessageBox.Show("先选中一个奖杯"); return; }
+            if (grid.SelectedRows.Count == 0) { MessageBox.Show("Select a trophy first"); return; }
             int idx = grid.SelectedRows[0].Index;
             TrophyRow r = rows[idx];
 
             DateTime local;
             if (!DateTime.TryParseExact(txtTime.Text.Trim(), "HH:mm:ss", CultureInfo.InvariantCulture, DateTimeStyles.None, out local))
             {
-                MessageBox.Show("时间格式应为 HH:mm:ss，例如 12:34:56", "格式错误");
+                MessageBox.Show("Time must use the HH:mm:ss format, e.g. 12:34:56", "Invalid Format");
                 return;
             }
             DateTime stamp = dtp.Value.Date.Add(local.TimeOfDay);
 
-            if (r.TrophyId == 0 || r.Grade == "白金")
+            if (r.TrophyId == 0 || r.Grade == "Platinum")
             {
                 if (!chkPlatinum.Checked)
                 {
-                    MessageBox.Show("这是白金杯，默认跳过（其他杯全收集后系统会自动授予）。\n如确实要写，勾选「白金杯也可解锁」。", "白金杯");
+                    MessageBox.Show("This is a Platinum trophy and is skipped by default (the system awards it automatically after all other trophies are earned).\nTo write it anyway, enable \"Allow Platinum Unlock\".", "Platinum Trophy");
                     return;
                 }
             }
 
             if (chkKeepTime.Checked && r.OrigUnlocked)
             {
-                MessageBox.Show("「" + r.Title + "」在主机上原本就已解锁。\n\n" +
-                                "当前勾选了「已解锁不覆盖时间」，按设置保留原有时间，这次跳过。\n" +
-                                "要改它的时间，请先取消这个勾选。", "已解锁 · 跳过");
+                MessageBox.Show("\"" + r.Title + "\" was already unlocked on the console.\n\n" +
+                                "\"Do not overwrite time for unlocked trophies\" is enabled, so its existing time is kept and this change is skipped.\n" +
+                                "To change its time, uncheck that option first.", "Already Unlocked · Skipped");
                 return;
             }
 
@@ -536,7 +542,7 @@ namespace PkgStudio
             r.Time = ToUtc(stamp);
             dirty = true;
             RefreshRow(idx);
-            Log("标记解锁: ID=" + r.TrophyId + " 「" + r.Title + "」 → " + r.Time);
+            Log("Marked as unlocked: ID=" + r.TrophyId + " \"" + r.Title + "\" → " + r.Time);
         }
 
         private static string ToUtc(DateTime local)
@@ -553,7 +559,7 @@ namespace PkgStudio
         private void RefreshRow(int idx)
         {
             TrophyRow r = rows[idx];
-            grid.Rows[idx].Cells[3].Value = r.Unlocked ? "已解锁" : "未解锁";
+            grid.Rows[idx].Cells[3].Value = r.Unlocked ? "Unlocked" : "Locked";
             grid.Rows[idx].Cells[4].Value = r.Unlocked ? ToLocal(r.Time) : "";
             bool guarded = chkKeepTime.Checked && r.OrigUnlocked;
             grid.Rows[idx].DefaultCellStyle.BackColor = guarded
@@ -565,8 +571,8 @@ namespace PkgStudio
         {
             using (OpenFileDialog dlg = new OpenFileDialog())
             {
-                dlg.Title = "导入时间 CSV";
-                dlg.Filter = "CSV 文件|*.csv|文本文件|*.txt|所有文件|*.*";
+                dlg.Title = "Import Times from CSV";
+                dlg.Filter = "CSV files|*.csv|Text files|*.txt|All files|*.*";
                 if (dlg.ShowDialog(this) != DialogResult.OK) return;
 
                 int applied = 0, skipped = 0, kept = 0;
@@ -578,14 +584,14 @@ namespace PkgStudio
                     string[] parts = line.Split(',');
                     if (parts.Length < 2) { skipped++; continue; }
                     int id;
-                    if (!int.TryParse(parts[0].Trim(), out id)) { skipped++; continue; } // 表头自动跳过
+                    if (!int.TryParse(parts[0].Trim(), out id)) { skipped++; continue; } // Skip header automatically.
                     DateTime local;
                     if (!DateTime.TryParse(parts[1].Trim(), CultureInfo.InvariantCulture, DateTimeStyles.None, out local)) { skipped++; continue; }
 
                     TrophyRow r = rows.Find(x => x.TrophyId == id);
                     if (r == null) { skipped++; continue; }
-                    if ((r.TrophyId == 0 || r.Grade == "白金") && !chkPlatinum.Checked) { skipped++; continue; }
-                    if (chkKeepTime.Checked && r.OrigUnlocked) { kept++; continue; }   // 原本已解锁：保留原时间
+                    if ((r.TrophyId == 0 || r.Grade == "Platinum") && !chkPlatinum.Checked) { skipped++; continue; }
+                    if (chkKeepTime.Checked && r.OrigUnlocked) { kept++; continue; }   // Already unlocked: keep the original time.
 
                     r.Unlocked = true;
                     r.Time = ToUtc(local);
@@ -593,34 +599,34 @@ namespace PkgStudio
                     RefreshRow(rows.IndexOf(r));
                 }
                 if (applied > 0) dirty = true;
-                string keepNote = kept > 0 ? ("\n其中 " + kept + " 条原本已解锁，按「已解锁不覆盖时间」保留原时间。") : "";
-                Log("导入完成: 应用 " + applied + " 条, 跳过 " + skipped + " 条, 保留已解锁 " + kept + " 条");
-                MessageBox.Show("导入完成：应用 " + applied + " 条，跳过 " + skipped + " 条。" + keepNote, "导入 CSV");
+                string keepNote = kept > 0 ? ("\n" + kept + " were already unlocked and kept their original time.") : "";
+                Log("Import complete: applied " + applied + ", skipped " + skipped + ", already-unlocked trophies kept " + kept);
+                MessageBox.Show("Import complete: applied " + applied + ", skipped " + skipped + "." + keepNote, "Import CSV");
             }
         }
 
-        // ---------------- 写入 ----------------
+        // ---------------- Write ----------------
         private void OnWrite(object sender, EventArgs e)
         {
-            if (string.IsNullOrEmpty(localDb)) { MessageBox.Show("先连接并读取"); return; }
-            if (string.IsNullOrEmpty(selectedNp)) { MessageBox.Show("先选一个游戏"); return; }
-            if (!dirty) { MessageBox.Show("没有任何改动，不用写入"); return; }
+            if (string.IsNullOrEmpty(localDb)) { MessageBox.Show("Connect and read first"); return; }
+            if (string.IsNullOrEmpty(selectedNp)) { MessageBox.Show("Select a game first"); return; }
+            if (!dirty) { MessageBox.Show("There are no changes to write"); return; }
 
             int unlockCount = rows.FindAll(r => r.Unlocked).Count;
             int keepCount = chkKeepTime.Checked ? rows.FindAll(r => r.OrigUnlocked).Count : 0;
             if (MessageBox.Show(this,
-                "将写入游戏 [" + selectedNp + "]：\n" +
-                "  " + rows.Count + " 个奖杯中，" + unlockCount + " 个标记为已解锁（含手动/导入的时间）\n" +
-                (keepCount > 0 ? "  其中 " + keepCount + " 个原本已解锁，将保留原时间不覆盖\n" : "") + "\n" +
-                "写入前会自动备份数据库到 " + BACKUP_DIR + "/ 。\n" +
-                "只改解锁状态和时间，不动身份字段。\n\n" +
-                "★ 写入后请【完整重启 PS4】，重启前不要启动这个游戏。\n" +
-                "游戏一启动就会按旧 img 重建奖杯数据，刚写的解锁会被清回 0。\n\n" +
-                "确认写入？", "写入 PS4", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+                "Write changes for game [" + selectedNp + "]?\n" +
+                "  " + rows.Count + " trophies; " + unlockCount + " marked unlocked (including manually entered / imported times)\n" +
+                (keepCount > 0 ? "  " + keepCount + " were already unlocked and will keep their original time\n" : "") + "\n" +
+                "The database will be backed up to " + BACKUP_DIR + "/ before writing.\n" +
+                "Only unlock states and timestamps are changed; identity fields are untouched.\n\n" +
+                "★ After writing, fully restart the PS4. Do not launch this game first.\n" +
+                "Launching the game rebuilds trophy data from the old img and resets new unlocks to 0.\n\n" +
+                "Proceed with write?", "Write to PS4", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
                 return;
 
             btnWrite.Enabled = false;
-            Status("写入中…");
+            Status("Writing...");
             string host = txtHost.Text.Trim();
             Task.Run(() =>
             {
@@ -629,31 +635,31 @@ namespace PkgStudio
                     string uid = FindUid(host);
                     string remote = "/user/home/" + uid + "/trophy/db/trophy_local.db";
                     string stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
-                    // 备份统一放 /data/trophy_bak/，不污染奖杯目录，方便日后一次性删除
+                    // Store backups in /data/trophy_bak/, outside the trophy directory for easy cleanup.
                     string backup = BACKUP_DIR + "/trophy_local_" + selectedNp + "_" + stamp + ".db";
 
-                    // 1) 从主机再下一份最新的，避免覆盖期间别人的写入
+                    // 1) Download the latest copy from the console to avoid overwriting changes made in the meantime.
                     string fresh = Path.Combine(Path.GetDirectoryName(localDb), "fresh_" + stamp + ".db");
                     FtpDownload(host, remote, fresh);
-                    Log("已下载主机最新 db 用于合并写入");
+                    Log("Downloaded the latest console db for merging changes");
 
-                    // 2) 主机留备份（目录不存在就先建）
+                    // 2) Keep a backup on the console (create the directory if needed).
                     FtpMkdir(host, BACKUP_DIR);
                     FtpUpload(host, backup, fresh);
-                    Log("主机备份: " + backup);
+                    Log("Console backup: " + backup);
 
-                    // 3) 在最新副本上只改必要的字段
+                    // 3) Modify only the necessary fields in the latest copy.
                     using (Sqlite3 db = new Sqlite3(fresh))
                     {
-                        // 确认游戏记录存在（必须是系统注册过的真实记录）
+                        // Confirm the game record exists (it must be a real record registered by the system).
                         string exists = db.Scalar("SELECT COUNT(*) FROM tbl_trophy_title WHERE trophy_title_id='" + Esc(selectedNp) + "'");
-                        if (exists != "1") throw new Exception("游戏记录不存在或重复，拒绝写入（请先启动一次游戏让系统注册）");
+                        if (exists != "1") throw new Exception("Game record is missing or duplicated; write refused (launch the game once so the system can register it)");
 
-                        // 奖杯数据卷必须已由系统初始化，否则写了也会被按空卷覆盖
+                        // The trophy data volume must have been initialized by the system; otherwise the write will be overwritten as an empty volume.
                         if (!FtpExists(host, "/user/home/" + uid + "/trophy/data/" + selectedNp + "/trophy.img"))
-                            throw new Exception("该游戏还没有 trophy.img（系统未初始化奖杯数据）。\n请先启动一次这个游戏，退出后再写入。");
+                            throw new Exception("This game has no trophy.img (the system has not initialized its trophy data).\nLaunch the game once and exit before writing.");
 
-                        // 以写入这一刻主机上的实际状态为准（读完到写之间可能又有变化）
+                        // Use the actual console state at write time (it may have changed since the database was read).
                         var curUnlocked = new Dictionary<int, bool>();
                         var ct = db.Query("SELECT trophyid, unlocked FROM tbl_trophy_flag WHERE trophy_title_id='" + Esc(selectedNp) + "'");
                         for (int i = 1; i < ct.Count; i++)
@@ -663,29 +669,29 @@ namespace PkgStudio
                         foreach (TrophyRow r in rows)
                         {
                             bool wasUnlocked = curUnlocked.ContainsKey(r.TrophyId) && curUnlocked[r.TrophyId];
-                            // 勾了「已解锁不覆盖时间」：主机上已解锁的杯原样保留
+                            // If "do not overwrite time" is checked, leave trophies already unlocked on the console unchanged.
                             if (chkKeepTime.Checked && wasUnlocked) { keptRows++; continue; }
                             if (!r.Unlocked) continue;
-                            // ★ 只改 unlocked + 两个时间字段；revision 等一概不动
+                            // ★ Modify only unlocked + the two timestamp fields; do not touch revision, etc.
                             db.Exec("UPDATE tbl_trophy_flag SET unlocked=1, " +
                                     "time_unlocked='" + Esc(r.Time) + "', " +
                                     "time_unlocked_uc='" + Esc(UcTime(r.Time)) + "' " +
                                     "WHERE trophy_title_id='" + Esc(selectedNp) + "' AND trophyid=" + r.TrophyId);
                         }
 
-                        // title 统计字段：按「写入后的实际解锁集合」重算（含主机上原本已解锁的）
+                        // Recalculate title statistics from the actual post-write unlocked set (including trophies already unlocked on the console).
                         int unlocked = 0, plat = 0, gold = 0, silver = 0, bronze = 0;
                         foreach (TrophyRow r in rows)
                         {
                             bool on = r.Unlocked || (curUnlocked.ContainsKey(r.TrophyId) && curUnlocked[r.TrophyId]);
                             if (!on) continue;
                             unlocked++;
-                            if (r.Grade == "白金") plat++;
-                            else if (r.Grade == "金") gold++;
-                            else if (r.Grade == "银") silver++;
-                            else if (r.Grade == "铜") bronze++;
+                            if (r.Grade == "Platinum") plat++;
+                            else if (r.Grade == "Gold") gold++;
+                            else if (r.Grade == "Silver") silver++;
+                            else if (r.Grade == "Bronze") bronze++;
                         }
-                        // progress 用整数百分比
+                        // progress is an integer percentage.
                         int total = rows.Count;
                         int progress = total > 0 ? (int)Math.Round(unlocked * 100.0 / total) : 0;
                         db.Exec("UPDATE tbl_trophy_title SET progress=" + progress +
@@ -697,40 +703,40 @@ namespace PkgStudio
                                 ", sync_req_num=" + unlocked +
                                 ", sync_pending_num=" + unlocked +
                                 " WHERE trophy_title_id='" + Esc(selectedNp) + "'");
-                        Log("统计: " + unlocked + "/" + total + " = " + progress + "%");
-                        if (keptRows > 0) Log("保留原时间: " + keptRows + " 个原本已解锁的奖杯未覆盖");
+                        Log("Statistics: " + unlocked + "/" + total + " = " + progress + "%");
+                        if (keptRows > 0) Log("Kept original times: " + keptRows + " already-unlocked trophies were not overwritten");
                     }
 
-                    // 4) 校验完整性后上传
+                    // 4) Validate integrity, then upload.
                     using (Sqlite3 db = new Sqlite3(fresh, true))
                     {
                         string ic = db.Scalar("PRAGMA integrity_check");
-                        if (ic != "ok") throw new Exception("写入后完整性校验失败: " + ic);
+                        if (ic != "ok") throw new Exception("Integrity check failed after writing: " + ic);
                     }
                     FtpUpload(host, remote, fresh);
-                    Log("✅ 写入完成。现在请完整重启 PS4，重启前不要启动该游戏（否则会被 img 清回 0）。");
+                    Log("✅ Write complete. Fully restart the PS4 now; do not launch the game before restarting (or img will reset progress to 0).");
                     BeginInvoke(new Action(() =>
                     {
                         dirty = false;
-                        Status("写入完成");
-                        ShowInfo("写入完成！\n\n" +
-                                 "① 现在【完整重启 PS4】（关机再开，不要待机）\n" +
-                                 "② 重启前不要启动这个游戏，也不要点开奖杯应用\n" +
-                                 "   游戏一启动就会按旧 img 重建奖杯数据，进度会被清回 0\n" +
-                                 "③ 开机后再打开奖杯应用查看\n\n" +
-                                 "如想撤销：主机备份在 " + backup, "完成");
+                        Status("Write complete");
+                        ShowInfo("Write complete!\n\n" +
+                                 "① Fully restart the PS4 now (shut down and power on; do not use Rest Mode)\n" +
+                                 "② Do not launch this game or open the trophy application before restarting\n" +
+                                 "   Launching the game rebuilds trophy data from the old img and resets progress to 0\n" +
+                                 "③ After startup, open the trophy application to check\n\n" +
+                                 "To undo: console backup is at " + backup, "Complete");
                     }));
                 }
                 catch (Exception ex)
                 {
-                    Log("写入失败: " + ex.Message);
-                    BeginInvoke(new Action(() => { Status("写入失败"); ShowError(ex.Message, "写入失败"); }));
+                    Log("Write failed: " + ex.Message);
+                    BeginInvoke(new Action(() => { Status("Write failed"); ShowError(ex.Message, "Write failed"); }));
                 }
                 finally { BeginInvoke(new Action(() => btnWrite.Enabled = true)); }
             });
         }
 
-        /// <summary>time_unlocked_uc：比主时间早约 0.84 秒（PS4 原始高精度字段），不影响显示。</summary>
+        /// <summary>time_unlocked_uc: about 0.84 seconds earlier than the main time (PS4's original high-precision field); does not affect display.</summary>
         private static string UcTime(string utc)
         {
             DateTime d;

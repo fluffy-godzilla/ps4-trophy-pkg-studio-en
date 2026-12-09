@@ -1,8 +1,8 @@
-# 放到 GoldHEN_Plugins_Repository/plugin_src/trophy_unlocker/ 下，
-# 或在独立目录用：需要 OO_PS4_TOOLCHAIN、GOLDHEN_SDK 两个环境变量。
+# Place under GoldHEN_Plugins_Repository/plugin_src/trophy_unlocker/,
+# or build in a standalone directory with OO_PS4_TOOLCHAIN and GOLDHEN_SDK environment variables.
 #
-# 产物：trophy_unlocker.prx
-# 安装：拷到 PS4 的 /data/GoldHEN/plugins/，并在 plugins.ini 里加一行 trophy_unlocker
+# Artifact: trophy_unlocker.prx
+# Install: copy to /data/GoldHEN/plugins/ on the PS4 and add a line "trophy_unlocker" to plugins.ini.
 
 TOOLCHAIN ?= $(OO_PS4_TOOLCHAIN)
 GH_SDK    ?= $(GOLDHEN_SDK)
@@ -11,8 +11,8 @@ OUTPUT_PRX := trophy_unlocker
 INTDIR     := build
 CDIR       := linux
 
-# NpTrophy 不静态链接：插件里用 sceKernelDlsym 从游戏的 libSceNpTrophy 取地址，
-# 这样不依赖 OpenOrbis 是否提供了对应的 stub。
+# Do not link NpTrophy statically: the plugin uses sceKernelDlsym to get addresses from the
+# game's libSceNpTrophy, avoiding dependence on whether OpenOrbis provides the corresponding stub.
 LIBS := -lGoldHEN_Hook -lSceLibcInternal -lSceSysmodule -lScePad -lSceUserService -lkernel
 
 CFLAGS := -D__FINAL__=1 -D__USE_PRINTF__ \
@@ -39,7 +39,7 @@ $(OUTPUT_PRX).elf: $(OBJS)
 $(OUTPUT_PRX).prx: $(OUTPUT_PRX).elf
 	$(TOOLCHAIN)/bin/$(CDIR)/create-fself -in=$(OUTPUT_PRX).elf \
 	    -out=$(OUTPUT_PRX).oelf --lib=$(OUTPUT_PRX).prx --paid 0x3800000000000011
-	@echo "==> $(OUTPUT_PRX).prx  拷到 /data/GoldHEN/plugins/"
+	@echo "==> $(OUTPUT_PRX).prx  Copy to /data/GoldHEN/plugins/"
 
 clean:
 	rm -rf $(INTDIR) $(OUTPUT_PRX).elf $(OUTPUT_PRX).oelf $(OUTPUT_PRX).prx

@@ -12,8 +12,8 @@ namespace PkgStudio
         [STAThread]
         private static void Main()
         {
-            // 诊断模式：PkgStudio.exe --probe <pkg路径> <结果文件>
-            // 不启动界面，只跑一遍 PKG 读取并把结果写到文件，方便验证大包。
+            // Diagnostic mode: PkgStudio.exe --probe <pkg path> <output file>
+            // Runs one PKG read without opening the UI and writes the results to a file for large-package verification.
             string[] args = Environment.GetCommandLineArgs();
             if (args.Length >= 3 && args[1] == "--probe")
             {
@@ -21,18 +21,18 @@ namespace PkgStudio
                 return;
             }
 
-            // 兜底：任何未捕获异常（包括 BeginInvoke 回调里的）都写日志再显示，
-            // 不再悄悄闪退——用户能拿到具体错误，也好定位。
+            // Fallback: log and display any unhandled exception (including those in BeginInvoke callbacks)
+            // instead of silently crashing, so the user can see and diagnose the specific error.
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
             Application.ThreadException += delegate(object sender, ThreadExceptionEventArgs e)
             {
-                CrashLog("UI 线程异常", e.Exception);
-                MessageBox.Show("发生错误（已记录到 " + CrashPath + "）：\n\n" + e.Exception.Message,
-                    "PkgStudio 错误", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                CrashLog("UI thread exception", e.Exception);
+                MessageBox.Show("An error occurred (logged to " + CrashPath + "):\n\n" + e.Exception.Message,
+                    "PkgStudio Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
             };
             AppDomain.CurrentDomain.UnhandledException += delegate(object sender, UnhandledExceptionEventArgs e)
             {
-                CrashLog("后台线程异常", e.ExceptionObject as Exception);
+                CrashLog("Background thread exception", e.ExceptionObject as Exception);
             };
 
             Application.EnableVisualStyles();

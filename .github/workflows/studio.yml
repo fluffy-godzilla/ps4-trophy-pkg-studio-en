@@ -13,58 +13,58 @@ jobs:
   build:
     runs-on: windows-latest
 
-    # 需要写权限：构建完成（或失败）后把结果推到 builds 分支
+    # Write permission is required to push results to the builds branch after success or failure.
     permissions:
       contents: write
 
     steps:
       - uses: actions/checkout@v4
 
-      - name: 取上游模板资源与依赖
+      - name: Fetch upstream template resources and dependencies
         shell: pwsh
         run: |
-          # 目录名必须是 PS4_Tools，csproj 里引用的是 ..\PS4_Tools\TrophyUnlocker\bin\Release\PS4_Tools.dll
+          # Directory must be named PS4_Tools; the csproj references ..\PS4_Tools\TrophyUnlocker\bin\Release\PS4_Tools.dll
           git clone --depth 1 https://github.com/xXxTheDarkprogramerxXx/PS4_Tools.git PS4_Tools
           if (-not (Test-Path '.\PS4_Tools\TrophyUnlocker\Resources\CONTENTS.zip')) {
-            throw '上游 Resources 里没有 CONTENTS.zip'
+            throw 'CONTENTS.zip is missing from upstream Resources'
           }
           if (-not (Test-Path '.\PS4_Tools\TrophyUnlocker\bin\Release\PS4_Tools.dll')) {
-            throw '上游 bin\Release 里没有 PS4_Tools.dll'
+            throw 'PS4_Tools.dll is missing from upstream bin\Release'
           }
 
       - name: Setup MSBuild
         uses: microsoft/setup-msbuild@v2
 
-      - name: 编译
+      - name: Build
         shell: pwsh
         run: |
-          # 输出同时进日志文件：构建失败时这个文件会被推到 builds 分支，方便直接看原因
+          # Save output to the log file as well; on failure it will be pushed to builds for diagnosis.
           msbuild .\pkg-studio\PkgStudio.csproj `
             /p:Configuration=Release /p:Platform=AnyCPU `
             /verbosity:minimal /nologo 2>&1 | Tee-Object -FilePath build.log
 
-          # 不看退出码，直接看产物；msbuild 有时会带着错误返回 0
+          # Check the artifact rather than the exit code; msbuild sometimes returns 0 despite errors.
           if (-not (Test-Path '.\pkg-studio\bin\Release\PkgStudio.exe')) {
-            throw "编译失败：没有生成 PkgStudio.exe（完整日志见 builds 分支的 build.log）"
+            throw "Build failed: PkgStudio.exe was not generated (see build.log on the builds branch for the full log)"
           }
 
-      - name: 组装产物
+      - name: Assemble artifact
         shell: pwsh
         run: |
           $out = '.\pkg-studio\bin\Release'
-          if (-not (Test-Path "$out\PkgStudio.exe")) { throw "没有生成 PkgStudio.exe" }
+          if (-not (Test-Path "$out\PkgStudio.exe")) { throw "PkgStudio.exe was not generated" }
 
-          # 模板资源放到 exe 旁边的 template 目录，程序默认从那里读
+          # Place template resources in the template directory beside the exe; the app reads from there by default.
           New-Item -ItemType Directory -Force -Path "$out\template" | Out-Null
           Copy-Item '.\PS4_Tools\TrophyUnlocker\Resources\*' "$out\template\" -Recurse -Force
 
-          # PS4_Tools.dll 运行时还会用到同目录的其它依赖，一并拷过去
+          # PS4_Tools.dll also needs other dependencies from the same directory at runtime; copy them too.
           Copy-Item '.\PS4_Tools\TrophyUnlocker\bin\Release\*.dll' "$out\" -Force
 
-          # 取最新构建的解锁器 eboot（app-builds 分支），放到 template 下，
-          # 打 pkg 时会自动替换模板自带的那个 eboot
-          # 要的是 eboot.oelf（SCE ELF）：img_create 只接受 ELF，
-          # 而普通 ELF / 假 SCE ELF 装进去会 CE-30045-2 / CE-41839-5
+          # Get the latest unlocker eboot from the app-builds branch and place it in template;
+          # packaging automatically replaces the eboot included with the template.
+          # Use eboot.oelf (SCE ELF): img_create accepts only ELF;
+          # ordinary ELF / fake SCE ELF will cause CE-30045-2 / CE-41839-5 when installed.
           git fetch --depth 1 origin app-builds 2>$null
           if ($LASTEXITCODE -eq 0) {
             git checkout FETCH_HEAD -- eboot.oelf 2>$null
@@ -72,42 +72,42 @@ jobs:
               $bytes = [System.IO.File]::ReadAllBytes('.\eboot.oelf')
               $eType = [BitConverter]::ToUInt16($bytes, 16)
               if ($eType -ne 0xFE10) {
-                throw ("app-builds 里的 eboot.oelf 不是 SCE ELF（e_type=0x{0:X4}）" -f $eType)
+                throw ("eboot.oelf in app-builds is not SCE ELF (e_type=0x{0:X4})" -f $eType)
               }
               Copy-Item '.\eboot.oelf' "$out\template\eboot.bin" -Force
-              Write-Host ("已放入解锁器 eboot：SCE ELF {0} 字节" -f $bytes.Length)
+              Write-Host ("Unlocker eboot added: SCE ELF, {0} bytes" -f $bytes.Length)
             } else {
-              throw 'app-builds 里没有 eboot.oelf，不能带着模板自带的 eboot 打包'
+              throw 'No eboot.oelf in app-builds; cannot package with the template eboot'
             }
           } else {
-            throw 'app-builds 分支取不到（先跑一次 unlocker app 构建）'
+            throw 'Cannot fetch the app-builds branch (build the unlocker app once first)'
           }
 
-          # 界面字体：解锁器界面用 FreeType 画中文，读 /app0/font.ttf，打 pkg 时塞进去
+          # UI font: the unlocker uses FreeType to render text, reads /app0/font.ttf, and bundles it in the PKG.
           $font = '.\unlocker-app\assets\font.ttf'
-          if (-not (Test-Path $font)) { throw '缺 unlocker-app\assets\font.ttf（界面字体）' }
+          if (-not (Test-Path $font)) { throw 'Missing unlocker-app\assets\font.ttf (UI font)' }
           Copy-Item $font "$out\template\font.ttf" -Force
-          Write-Host ("已放入界面字体：{0:N1} MB" -f ((Get-Item $font).Length / 1MB))
+          Write-Host ("UI font added: {0:N1} MB" -f ((Get-Item $font).Length / 1MB))
 
-          # SQLite 托管库：「连接解锁」读写 PS4 的 trophy_local.db。
-          # 用 x86 mixed-mode 的 System.Data.SQLite.dll（仓库自带），避免原生 dll 位数/运行库问题。
-          # 注：PS4_Tools 的 *.dll 也会拷一份同名文件，这里用仓库版覆盖确保是编译引用的一致版本。
+          # Managed SQLite library: connected unlocking reads/writes the PS4's trophy_local.db.
+          # Use the repository's x86 mixed-mode System.Data.SQLite.dll to avoid native DLL architecture/runtime issues.
+          # Note: PS4_Tools also copies DLLs with the same names; overwrite with the repository version to match the compile reference.
           $sqlite = '.\pkg-studio\native\System.Data.SQLite.dll'
-          if (-not (Test-Path $sqlite)) { throw '缺 pkg-studio\native\System.Data.SQLite.dll（连接解锁功能）' }
+          if (-not (Test-Path $sqlite)) { throw 'Missing pkg-studio\native\System.Data.SQLite.dll (connected unlocking)' }
           Copy-Item $sqlite "$out\" -Force
-          Write-Host ("已放入 System.Data.SQLite.dll：{0:N0} 字节" -f ((Get-Item $sqlite).Length))
+          Write-Host ("System.Data.SQLite.dll added: {0:N0} bytes" -f ((Get-Item $sqlite).Length))
 
-          # 奖杯图标：打 pkg 时叠到游戏封面上，生成解锁器的 icon0.png
+          # Trophy icon: overlaid on the game cover during packaging to create the unlocker's icon0.png.
           $cup = '.\pkg-studio\assets\icon1.png'
-          if (-not (Test-Path $cup)) { throw '缺 pkg-studio\assets\icon1.png（奖杯图标）' }
+          if (-not (Test-Path $cup)) { throw 'Missing pkg-studio\assets\icon1.png (trophy icon)' }
           Copy-Item $cup "$out\template\icon1.png" -Force
-          Write-Host ("已放入奖杯图标：{0:N1} KB" -f ((Get-Item $cup).Length / 1KB))
+          Write-Host ("Trophy icon added: {0:N1} KB" -f ((Get-Item $cup).Length / 1KB))
 
           Get-ChildItem "$out" -Filter *.dll | Select-Object Name, Length | Format-Table
 
-          # 发布包直接给完整版：模板里的 orbis-pub-cmd.exe / CONTENTS.zip 一并打包，
-          # 下载解压即可打包，不用再去上游仓库自己找文件。
-          Write-Host '发布包为完整版（含模板内的 orbis-pub-cmd.exe / CONTENTS.zip）'
+          # Include a complete template in the Release package, including orbis-pub-cmd.exe / CONTENTS.zip;
+          # download and extract to start packaging without sourcing files from the upstream repository.
+          Write-Host 'Release package is complete (includes template orbis-pub-cmd.exe / CONTENTS.zip)'
 
       - uses: actions/upload-artifact@v4
         if: always()
@@ -117,8 +117,8 @@ jobs:
             pkg-studio/bin/Release/**
             build.log
 
-      # 把结果提交到 builds 分支：不登录也能拿到，也方便直接从别处 git 取
-      - name: 发布到 builds 分支
+      # Commit results to the builds branch for access without signing in and easy git retrieval.
+      - name: Publish to builds branch
         if: always()
         shell: pwsh
         run: |
@@ -126,13 +126,13 @@ jobs:
           if (Test-Path '.\pkg-studio\bin\Release\PkgStudio.exe') {
             if (Test-Path $zip) { Remove-Item $zip -Force }
             Compress-Archive -Path '.\pkg-studio\bin\Release\*' -DestinationPath $zip -Force
-            Write-Host ("打包完成: {0:N1} MB" -f ((Get-Item $zip).Length / 1MB))
+            Write-Host ("Packaging complete: {0:N1} MB" -f ((Get-Item $zip).Length / 1MB))
           }
 
           git config user.name  'github-actions[bot]'
           git config user.email 'github-actions[bot]@users.noreply.github.com'
 
-          # 孤立分支：只放产物，不带源码历史
+          # Orphan branch: artifacts only, without source history.
           git checkout --orphan builds
           git reset
 
@@ -141,18 +141,18 @@ jobs:
 
           git diff --cached --quiet
           if ($LASTEXITCODE -eq 0) {
-            Write-Host '没有可提交的产物'
+            Write-Host 'No artifacts to commit'
             exit 0
           }
 
           git commit -m "build $env:GITHUB_SHA"
           git push -f origin HEAD:refs/heads/builds
 
-      # 打 v* tag 推送时，把产物 zip 挂到 GitHub Release 上
-      # （产物已剔除 Sony 专有文件，可公开发布）
-      # 更新说明取自仓库根目录 CHANGELOG.md 里 `## [<tag>]` 那一节；
-      # 注意：这里不能用 here-string，'@ 顶格会截断 YAML 块标量（v1.0.0 踩过）
-      - name: 发布 GitHub Release（仅 tag）
+      # On push of a v* tag, attach the artifact zip to a GitHub Release
+      # (Sony proprietary files are excluded, so it can be published publicly).
+      # Release notes come from the `## [<tag>]` section of the root CHANGELOG.md.
+      # Do not use a here-string here: a top-level '@ truncates the YAML block scalar (as in v1.0.0).
+      - name: Publish GitHub Release (tags only)
         if: startsWith(github.ref, 'refs/tags/')
         shell: pwsh
         env:
@@ -160,12 +160,12 @@ jobs:
         run: |
           $tag = $env:GITHUB_REF_NAME
           $zip = 'PkgStudio-build.zip'
-          if (-not (Test-Path $zip)) { throw '构建产物 zip 不存在，无法发布 Release' }
+          if (-not (Test-Path $zip)) { throw 'Build artifact zip does not exist; cannot publish Release' }
           $rel = "PkgStudio-$tag.zip"
           Copy-Item $zip $rel -Force
-          Write-Host ("发布 {0}：{1:N1} MB" -f $tag, ((Get-Item $rel).Length / 1MB))
+          Write-Host ("Publishing {0}: {1:N1} MB" -f $tag, ((Get-Item $rel).Length / 1MB))
 
-          $head = '下载 PkgStudio-' + $tag + '.zip 解压即用（完整版，已内置 orbis-pub-cmd.exe 等模板文件）。'
+          $head = 'Download and extract PkgStudio-' + $tag + '.zip to get started (complete package with template files such as orbis-pub-cmd.exe).'
           $notes = $head
 
           if (Test-Path 'CHANGELOG.md') {
@@ -174,13 +174,13 @@ jobs:
             $m = [regex]::Match($all, $pat)
             if ($m.Success) {
               $link = 'https://github.com/' + $env:GITHUB_REPOSITORY + '/blob/' + $tag + '/CHANGELOG.md'
-              $notes = $head + "`n`n" + $m.Groups[1].Value.Trim() + "`n`n完整变更见 [CHANGELOG.md](" + $link + ')。'
-              Write-Host ('已引用 CHANGELOG.md 里 ' + $tag + ' 的章节作为更新说明')
+              $notes = $head + "`n`n" + $m.Groups[1].Value.Trim() + "`n`nSee [CHANGELOG.md](" + $link + ') for the full changelog.'
+              Write-Host ('Using the ' + $tag + ' section from CHANGELOG.md as release notes')
             } else {
-              Write-Host ('CHANGELOG.md 里没有 ' + $tag + ' 章节，使用默认说明')
+              Write-Host ('No ' + $tag + ' section in CHANGELOG.md; using default notes')
             }
           } else {
-            Write-Host 'CHANGELOG.md 不存在，使用默认说明'
+            Write-Host 'CHANGELOG.md does not exist; using default notes'
           }
 
           Set-Content -Path 'release-notes.md' -Value $notes -Encoding utf8

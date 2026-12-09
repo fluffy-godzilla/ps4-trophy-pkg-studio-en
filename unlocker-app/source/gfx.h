@@ -1,7 +1,7 @@
 /*
- * 极简 framebuffer 绘制（sceVideoOut + 直接内存）
+ * Minimal framebuffer drawing (sceVideoOut + direct memory).
  *
- * 1920x1080 / 32bit，双缓冲。像素格式和 OpenOrbis 的 samples/_common/graphics.cpp 一致：
+ * 1920x1080 / 32-bit, double-buffered. Pixel format matches OpenOrbis samples/_common/graphics.cpp:
  *   0x80000000 | (r << 16) | (g << 8) | b
  */
 #ifndef GFX_H_INCLUDED
@@ -22,14 +22,15 @@ void gfx_clear(uint32_t color);
 void gfx_fill(int x, int y, int w, int h, uint32_t color);
 void gfx_frame_rect(int x, int y, int w, int h, int t, uint32_t color);
 
-/* 8bit 灰度位图 + alpha 混合（给 font.c 用） */
+/* 8-bit grayscale bitmap with alpha blending (used by font.c). */
 void gfx_blit_alpha(int x, int y, const uint8_t *src, int w, int h, int pitch, uint32_t color);
 
-/* 画完调用：提交并等这一帧真的显示出来（双缓冲要等，否则下一帧会写正在显示的缓冲） */
+/* Call after drawing: submit and wait until the frame is displayed (double buffering requires this,
+   or the next frame may write to the buffer currently being displayed). */
 void gfx_present(void);
 
-/* 退出前必须调用：删 flip 事件队列、关 video out、释放 direct memory。
-   不清理就 return 会让内核在进程回收时报错（CE-34878-0） */
+/* Must be called before exiting: delete the flip event queue, close video out, and release direct memory.
+   Returning without cleanup causes a kernel error while reclaiming the process (CE-34878-0). */
 void gfx_shutdown(void);
 
 #endif

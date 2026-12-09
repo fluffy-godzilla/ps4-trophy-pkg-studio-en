@@ -1,9 +1,9 @@
 name: build unlocker app
 
-# 独立 pkg 版的 eboot（在 Unlocker 的 pkg 里跑，不依赖插件）
-# 产物：
-#   eboot.oelf —— SCE ELF（Orbis ELF），pkg 里当 eboot.bin 用
-#   eboot.self —— 同名 SELF（备用）
+# Standalone PKG eboot (runs in the Unlocker PKG; no plugin dependency)
+# Artifacts:
+#   eboot.oelf — SCE ELF (Orbis ELF), used as eboot.bin in the PKG
+#   eboot.self — corresponding SELF (backup)
 on:
   push:
     branches:
@@ -24,9 +24,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # 先建日志：后面任何一步失败，这一步产生的文件也会被推到 app-builds，
-      # 否则失败时分支不变，外面根本看不出跑没跑
-      - name: 初始化构建日志
+      # Create the log first: if a later step fails, this file is still pushed to app-builds;
+      # otherwise the branch does not change and it is impossible to tell whether the workflow ran.
+      - name: Initialize build log
         run: |
           echo "run start $(date -u) ${GITHUB_SHA}" > app-build.log
           echo "runner $(uname -a)" >> app-build.log
@@ -58,7 +58,7 @@ jobs:
             make clean && make
           } 2>&1 | tee ../app-build.log
 
-      - name: 检查产物（必须是 SCE ELF，带 SCE 段）
+      - name: Validate artifact (must be SCE ELF with SCE segments)
         working-directory: unlocker-app
         run: |
           ls -l eboot.oelf eboot.self
@@ -66,7 +66,7 @@ jobs:
           import struct, sys
 
           d = open('eboot.oelf', 'rb').read()
-          assert d[:4] == b'\x7fELF', 'eboot.oelf 不是 ELF'
+          assert d[:4] == b'\x7fELF', 'eboot.oelf is not ELF'
           e_type = struct.unpack_from('<H', d, 16)[0]
           osabi  = d[7]
           phoff  = struct.unpack_from('<Q', d, 32)[0]
@@ -81,8 +81,8 @@ jobs:
 
           ok = (e_type == 0xFE10 and 0x61000010 in types and 0x61000001 in types)
           if not ok:
-              sys.exit('不是 SCE ELF：缺 e_type=0xFE10 或 PT_SCE_RELA(0x61000010) / PT_SCE_PROCPARAM(0x61000001)')
-          print('SCE ELF 检查通过')
+              sys.exit('Not SCE ELF: missing e_type=0xFE10 or PT_SCE_RELA(0x61000010) / PT_SCE_PROCPARAM(0x61000001)')
+          print('SCE ELF validation passed')
           EOF
 
       - uses: actions/upload-artifact@v4
@@ -95,7 +95,7 @@ jobs:
             app-build.log
           if-no-files-found: warn
 
-      - name: 发布到 app-builds 分支
+      - name: Publish to app-builds branch
         if: always()
         run: |
           set -e
@@ -105,7 +105,7 @@ jobs:
           git checkout --orphan app-builds
           git reset
 
-          # eboot.oelf = SCE ELF，img_create 要的就是这个（给 SELF 会被拒：already converted）
+          # eboot.oelf = SCE ELF, which is what img_create requires (SELF is rejected: already converted)
           if [ -f unlocker-app/eboot.oelf ]; then
             cp unlocker-app/eboot.oelf ./eboot.oelf
             git add -f eboot.oelf
@@ -117,7 +117,7 @@ jobs:
           if [ -f app-build.log ]; then git add -f app-build.log; fi
 
           if git diff --cached --quiet; then
-            echo '没有可提交的产物'
+            echo 'No artifacts to commit'
             exit 0
           fi
 

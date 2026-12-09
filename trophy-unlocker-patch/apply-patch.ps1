@@ -1,19 +1,19 @@
-﻿# 给 PS4_Tools 的 TrophyUnlocker 打补丁：让每个游戏用唯一的 Title ID
+﻿# Patch PS4_Tools TrophyUnlocker to assign a unique Title ID to each game.
 #
-# 用法：
+# Usage:
 #   powershell -ExecutionPolicy Bypass -File apply-patch.ps1 -RepoPath D:\PS4_Tools
 #
-# 做三件事（都可重复执行，已打过就跳过）：
-#   1. 把 TitleIdUtil.cs 拷进 TrophyUnlocker 目录，并登记到 csproj
-#   2. Form1.cs：newpkgid 改为运行时计算
-#   3. 备份原文件为 .bak
+# Performs three operations (safe to rerun; already-applied changes are skipped):
+#   1. Copy TitleIdUtil.cs into the TrophyUnlocker directory and add it to the csproj.
+#   2. Form1.cs: calculate newpkgid at runtime.
+#   3. Back up the original file as .bak.
 
 param(
     [Parameter(Mandatory = $true)][string]$RepoPath,
 
-    # 可选：指向 bin\Release（里面带预编译的 PS4_Tools.dll / PARAM.SFO.dll）。
-    # 传了就会把断掉的 ProjectReference 和作者本机绝对路径的 HintPath 一并修好，
-    # 这样在没有 PS4_Tools 工程源码的情况下也能编译。
+    # Optional: path to bin\Release (contains prebuilt PS4_Tools.dll / PARAM.SFO.dll).
+    # When provided, also fixes the broken ProjectReference and HintPath containing the
+    # author's local absolute path, allowing builds without the PS4_Tools project source.
     [string]$ReferenceDir
 )
 
@@ -23,15 +23,15 @@ function Write-Step($msg) { Write-Host "[*] $msg" -ForegroundColor Cyan }
 function Write-Ok($msg)   { Write-Host "[+] $msg" -ForegroundColor Green }
 function Write-Warn2($msg){ Write-Host "[!] $msg" -ForegroundColor Yellow }
 
-# 用花括号配对替换整个 C# 方法，避免对方法体写正则（里面有嵌套大括号）
+# Replaces an entire C# method by matching braces, avoiding regex over nested braces in the method body.
 function Replace-CSharpMethod {
     param([string]$Source, [string]$Signature, [string]$NewText)
 
     $idx = $Source.IndexOf($Signature)
-    if ($idx -lt 0) { throw "没找到方法：$Signature" }
+    if ($idx -lt 0) { throw "Method not found: $Signature" }
 
     $braceStart = $Source.IndexOf('{', $idx)
-    if ($braceStart -lt 0) { throw "方法体缺失：$Signature" }
+    if ($braceStart -lt 0) { throw "Method body missing: $Signature" }
 
     $depth = 0
     $end = -1
@@ -43,23 +43,23 @@ function Replace-CSharpMethod {
             if ($depth -eq 0) { $end = $i; break }
         }
     }
-    if ($end -lt 0) { throw "方法体括号不匹配：$Signature" }
+    if ($end -lt 0) { throw "Method braces do not match: $Signature" }
 
-    # 连同方法所在行开头的缩进一起替换，避免留下空行
+    # Replace from the indentation at the start of the method's line to avoid leaving a blank line.
     $lineStart = $Source.LastIndexOf("`n", $idx) + 1
 
     return $Source.Substring(0, $lineStart) + $NewText + $Source.Substring($end + 1)
 }
 
-# 在指定方法结束后插入新代码（用于加辅助方法，不用关心原方法体长什么样）
+# Inserts code after a specified method (for helper methods, regardless of the existing method body).
 function Insert-AfterCSharpMethod {
     param([string]$Source, [string]$Signature, [string]$Text)
 
     $idx = $Source.IndexOf($Signature)
-    if ($idx -lt 0) { throw "没找到方法：$Signature" }
+    if ($idx -lt 0) { throw "Method not found: $Signature" }
 
     $braceStart = $Source.IndexOf('{', $idx)
-    if ($braceStart -lt 0) { throw "方法体缺失：$Signature" }
+    if ($braceStart -lt 0) { throw "Method body missing: $Signature" }
 
     $depth = 0
     $end = -1
@@ -71,7 +71,7 @@ function Insert-AfterCSharpMethod {
             if ($depth -eq 0) { $end = $i; break }
         }
     }
-    if ($end -lt 0) { throw "方法体括号不匹配：$Signature" }
+    if ($end -lt 0) { throw "Method braces do not match: $Signature" }
 
     return $Source.Insert($end + 1, "`r`n" + $Text)
 }
@@ -82,20 +82,20 @@ $csproj  = Join-Path $projDir 'TrophyUnlocker.csproj'
 $utilSrc = Join-Path $PSScriptRoot 'TitleIdUtil.cs'
 $utilDst = Join-Path $projDir 'TitleIdUtil.cs'
 
-if (-not (Test-Path $form))   { throw "找不到 $form，-RepoPath 要指向 PS4_Tools 仓库根目录" }
-if (-not (Test-Path $utilSrc)){ throw "找不到 $utilSrc，请把 TitleIdUtil.cs 和本脚本放在同一目录" }
+if (-not (Test-Path $form))   { throw "Not found: $form; -RepoPath must point to the PS4_Tools repository root" }
+if (-not (Test-Path $utilSrc)){ throw "Not found: $utilSrc; place TitleIdUtil.cs and this script in the same directory" }
 
-# ---------- 1. 拷工具类 ----------
-Write-Step '安装工具类'
+# ---------- 1. Copy utility classes ----------
+Write-Step 'Installing utility classes'
 $utilFiles = @('TitleIdUtil.cs', 'SfoUtil.cs', 'GameFile.cs')
 foreach ($name in $utilFiles) {
     $s = Join-Path $PSScriptRoot $name
-    if (-not (Test-Path $s)) { throw "找不到 $s，请把补丁包里的 .cs 和本脚本放在同一目录" }
+    if (-not (Test-Path $s)) { throw "Not found: $s; place the patch .cs files and this script in the same directory" }
     Copy-Item $s (Join-Path $projDir $name) -Force
-    Write-Ok "已写入 $name"
+    Write-Ok "Copied $name"
 }
 
-# ---------- 2. 登记到 csproj ----------
+# ---------- 2. Add to csproj ----------
 if (Test-Path $csproj) {
     $xml = Get-Content $csproj -Raw -Encoding UTF8
     $add = @()
@@ -103,61 +103,62 @@ if (Test-Path $csproj) {
         if ($xml -notmatch [regex]::Escape($name)) { $add += $name }
     }
     if ($add.Count -gt 0) {
-        # 老式 csproj 用显式 Compile 项，直接在 </Project> 前加独立 ItemGroup。
-        # 不去正则匹配已有的 <Compile Include="Form1.cs">，因为真项目里它带 <SubType> 子节点，
-        # 是 <Compile ...>...</Compile> 而非自闭合，按行匹配必失败。
+        # Older csproj files use explicit Compile items; add a separate ItemGroup before </Project>.
+        # Do not regex-match the existing <Compile Include="Form1.cs">: in the real project it has
+        # a <SubType> child and is <Compile ...>...</Compile>, not self-closing, so line matching fails.
         if ($xml -match '</Project>') {
             $items = ($add | ForEach-Object { "    <Compile Include=`"$_`" />" }) -join "`r`n"
             $inject = "  <ItemGroup>`r`n$items`r`n  </ItemGroup>`r`n</Project>"
             $xml = $xml -replace '</Project>', $inject
             [System.IO.File]::WriteAllText($csproj, $xml, [System.Text.Encoding]::UTF8)
-            Write-Ok ("已登记到 csproj: " + ($add -join ', '))
+            Write-Ok ("Added to csproj: " + ($add -join ', '))
         } else {
-            Write-Warn2 'csproj 里找不到 </Project>，请手动把 .cs 加进项目'
+            Write-Warn2 'Could not find </Project> in csproj; add the .cs files to the project manually'
         }
     } else {
-        Write-Ok 'csproj 里已有工具类，跳过'
+        Write-Ok 'Utility classes already listed in csproj; skipping'
     }
 } else {
-    Write-Warn2 "没找到 $csproj，如果是 SDK 风格项目（自动包含 .cs）就不用管"
+    Write-Warn2 "Could not find $csproj; ignore this if it is an SDK-style project (.cs files are included automatically)"
 }
 
-# ---------- 3. 改 Form1.cs ----------
-Write-Step '修改 Form1.cs'
+# ---------- 3. Update Form1.cs ----------
+Write-Step 'Updating Form1.cs'
 
 $src = [System.IO.File]::ReadAllText($form, [System.Text.Encoding]::UTF8)
 
 $needTitlePatch = ($src -notmatch 'TitleIdUtil\.ForGameNpTitle')
 $needNamePatch  = ($src -notmatch 'char\.IsLetterOrDigit')
 
-# --- 3.1 唯一 Title ID ---
+# --- 3.1 Unique Title ID ---
 if ($needTitlePatch) {
 
-    # newpkgid 先声明、后赋值（sfo 在它后面才创建，不能直接引用）
+    # Declare newpkgid first and assign it later (sfo is created afterwards and cannot be referenced yet).
     $before = $src
     $src = $src -replace 'string\s+newpkgid\s*=\s*"XDPX30000_00"\s*;',
-                         'string newpkgid;   // 补丁：下面按游戏 Title ID 计算'
+                         'string newpkgid;   // Patch: calculate from the game Title ID below'
 
     if ($src -eq $before) {
-        throw '没匹配到 string newpkgid = "XDPX30000_00"; —— 源码版本可能不一样，请手动确认'
+        throw 'Could not match string newpkgid = "XDPX30000_00"; source version may differ; verify manually'
     }
 
-    # sfo 创建之后立刻赋值
+    # Assign immediately after creating sfo.
     $before = $src
     $src = $src -replace '(var\s+sfo\s*=\s*new\s+Param_SFO\.PARAM_SFO\([^;]*\)\s*;)',
-                         "`$1`r`n            newpkgid = TitleIdUtil.ForGameNpTitle(sfo.TitleID);   // 补丁：唯一 Title ID"
+                         "`$1`r`n            newpkgid = TitleIdUtil.ForGameNpTitle(sfo.TitleID);   // Patch: unique Title ID"
 
     if ($src -eq $before) {
-        throw '没匹配到 var sfo = new Param_SFO.PARAM_SFO(...); —— 源码版本可能不一样，请手动确认'
+        throw 'Could not match var sfo = new Param_SFO.PARAM_SFO(...); source version may differ; verify manually'
     }
-    Write-Ok 'Title ID 已改为按游戏计算'
+    Write-Ok 'Title ID is now calculated per game'
 } else {
-    Write-Ok 'Title ID 补丁已存在，跳过'
+    Write-Ok 'Title ID patch already present; skipping'
 }
 
-# --- 3.2 文件名净化：保留非英文字符 ---
-# 原实现只允许 0-9A-Za-z 和 . _ 空格，中日韩标题会被全部剥掉，
-# 最终 File.Move 的目标变成 "\.pkg"，抛异常后被后台线程静默吞掉 —— 表现为该游戏被跳过。
+# --- 3.2 Filename sanitization: preserve non-English characters ---
+# The original allowed only 0-9A-Za-z, ., _, and spaces, stripping CJK titles entirely.
+# File.Move then targeted "\.pkg"; the exception was silently swallowed by the background thread,
+# making the game appear to be skipped.
 if ($needNamePatch) {
     $newMethod = @'
         public static string RemoveSpecialCharacters(string str)
@@ -165,7 +166,8 @@ if ($needNamePatch) {
             if (string.IsNullOrEmpty(str))
                 return "unlocker";
 
-            // 保留 Unicode 字母数字（中/日/韩/俄/阿拉伯文等），只剔除文件名非法字符
+            // Preserve Unicode letters and digits (Chinese, Japanese, Korean, Russian, Arabic, etc.);
+            // remove only characters invalid in filenames.
             StringBuilder sb = new StringBuilder(str.Length);
             foreach (char c in str)
             {
@@ -181,7 +183,7 @@ if ($needNamePatch) {
             if (s.Length > 100)
                 s = s.Substring(0, 100).TrimEnd('.', ' ');
 
-            // Windows 保留设备名，直接当文件名会失败
+            // Windows reserves these device names; using one as a filename fails.
             string[] reserved = { "CON", "PRN", "AUX", "NUL",
                                   "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
                                   "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9" };
@@ -195,63 +197,64 @@ if ($needNamePatch) {
         $src = Replace-CSharpMethod -Source $src `
             -Signature 'public static string RemoveSpecialCharacters(string str)' `
             -NewText $newMethod
-        Write-Ok 'RemoveSpecialCharacters 已改为保留 Unicode'
+        Write-Ok 'RemoveSpecialCharacters now preserves Unicode'
     } catch {
-        Write-Warn2 "文件名补丁跳过：$($_.Exception.Message)"
+        Write-Warn2 "Filename patch skipped: $($_.Exception.Message)"
     }
 } else {
-    Write-Ok '文件名补丁已存在，跳过'
+    Write-Ok 'Filename patch already present; skipping'
 }
 
-# --- 3.3 FTP 端口：1337 -> 2121 ---
-# 1337 是老式独立 FTP payload（XVortex）的端口；GoldHEN 内置 FTP 是 2121。
-# 只要没额外跑那个旧 payload，硬编码 1337 必然连不上。
+# --- 3.3 FTP port: 1337 -> 2121 ---
+# 1337 is the port for the legacy standalone FTP payload (XVortex); GoldHEN's built-in FTP uses 2121.
+# Unless that old payload is also running, a hard-coded 1337 cannot connect.
 $needFtpPortPatch = ($src -match ':1337/')
 if ($needFtpPortPatch) {
     $n = ([regex]::Matches($src, ':1337/')).Count
     $src = $src -replace ':1337/', ':2121/'
-    Write-Ok "FTP 端口 1337 -> 2121（$n 处）"
+    Write-Ok "FTP port 1337 -> 2121 ($n occurrence(s))"
 } else {
-    Write-Ok 'FTP 端口已是 2121 或已改过，跳过'
+    Write-Ok 'FTP port is already 2121 or has been changed; skipping'
 }
 
-# --- 3.4 目录列表解析 ---
-# 原逻辑按单空格 Split，再要求字段数恰好 9/10 并取固定下标。
-# 但 `Jan  1` 这种日期补位会产生空元素，字段数在 9 和 10 之间摇摆，
-# 一不吻合整个目录就被静默跳过（catch 是空的），表现为"连上了但没游戏"。
-# 改为：只要求 >= 9 个字段，目录名一律取最后一个字段。
+# --- 3.4 Directory listing parsing ---
+# The original splits on single spaces, expects exactly 9/10 fields, and reads fixed indexes.
+# Dates such as `Jan  1` can introduce empty fields, making the count alternate between 9 and 10.
+# If it does not match, the whole directory is silently skipped (empty catch), appearing as
+# "connected but no games found".
+# New behavior: require only >= 9 fields and always use the last field as the directory name.
 $needFtpListPatch = ($src -match 'splitt\[8\]|splitt\[9\]')
 if ($needFtpListPatch) {
     $c8 = ([regex]::Matches($src, 'splitt\[8\]')).Count
     $c9 = ([regex]::Matches($src, 'splitt\[9\]')).Count
 
     if ($c8 -ne 5 -or $c9 -ne 2) {
-        Write-Warn2 "splitt[8]=$c8 处、splitt[9]=$c9 处，与预期 5/2 不符，跳过解析补丁"
+        Write-Warn2 "splitt[8]=$c8, splitt[9]=$c9; expected 5/2, skipping listing patch"
     } else {
         $src = $src -replace 'splitt\[9\]', 'splitt[splitt.Length - 1]'
         $src = $src -replace 'splitt\[8\]', 'splitt[splitt.Length - 1]'
-        # 放宽字段数的同时也把 . / .. 排除掉，否则它们会被当成一个"用户"或"游戏"去拼路径
+        # While relaxing the field count, exclude . / .. so they are not used as a "user" or "game" in paths.
         $src = $src -replace 'if \(splitt\.Length == 10\)//only do this when 10 items in array',
-                             'if (splitt.Length >= 9 && splitt[splitt.Length - 1] != "." && splitt[splitt.Length - 1] != "..")   // 补丁：放宽字段数，跳过 . 和 ..'
+                             'if (splitt.Length >= 9 && splitt[splitt.Length - 1] != "." && splitt[splitt.Length - 1] != "..")   // Patch: relax field count; skip . and ..'
         $src = $src -replace 'if \(splitt\.Length == 9\)//only do this when 10 items in array',
-                             'if (splitt.Length >= 9 && splitt[splitt.Length - 1] != "." && splitt[splitt.Length - 1] != "..")   // 补丁：同上'
-        Write-Ok 'FTP 目录列表解析已放宽（并跳过 . / ..）'
+                             'if (splitt.Length >= 9 && splitt[splitt.Length - 1] != "." && splitt[splitt.Length - 1] != "..")   // Patch: same as above'
+        Write-Ok 'FTP directory listing parsing relaxed (also skips . / ..)'
     }
 } else {
-    Write-Ok '目录列表解析补丁已存在，跳过'
+    Write-Ok 'Directory listing patch already present; skipping'
 }
 
-# --- 3.5 DownloadFile 容错 ---
-# 原实现没有任何 try/catch，且没有设超时。任何一个文件取不到（例如
-# /user/home/<uid>/username.dat 在 14.00 上不存在），550 会穿过整个
-# backgroundWorker1_DoWork，直接把"扫描游戏列表"整轮中断掉。
-$needDownloadPatch = ($src -notmatch '补丁：FTP 取不到文件')
+# --- 3.5 DownloadFile error handling ---
+# The original had no try/catch or timeout. If any file was unavailable (e.g.
+# /user/home/<uid>/username.dat does not exist on 14.00), FTP 550 propagated through
+# backgroundWorker1_DoWork and aborted the entire game-list scan.
+$needDownloadPatch = ($src -notmatch 'Patch: FTP file unavailable')
 if ($needDownloadPatch) {
     $newDownload = @'
         private byte[] DownloadFile(string ftpSourceFilePath)
         {
-            // 补丁：失败不抛异常（否则一次 550 会打断整轮扫描），
-            //       并且重试 3 次 —— 14.00 的 HEN 不稳定，偶发超时很常见。
+            // Patch: do not throw on failure (one 550 would otherwise abort the scan),
+            // and retry 3 times — HEN on 14.00 is unstable and occasional timeouts are common.
             for (int attempt = 0; attempt < 3; attempt++)
             {
                 try
@@ -284,19 +287,19 @@ if ($needDownloadPatch) {
         $src = Replace-CSharpMethod -Source $src `
             -Signature 'private byte[] DownloadFile(string ftpSourceFilePath)' `
             -NewText $newDownload
-        Write-Ok 'DownloadFile 已改为容错 + 重试 3 次 + 20 秒超时'
+        Write-Ok 'DownloadFile now handles failures, retries 3 times, and has a 20-second timeout'
     } catch {
-        Write-Warn2 "DownloadFile 补丁跳过：$($_.Exception.Message)"
+        Write-Warn2 "DownloadFile patch skipped: $($_.Exception.Message)"
     }
 } else {
-    Write-Ok 'DownloadFile 补丁已存在，跳过'
+    Write-Ok 'DownloadFile patch already present; skipping'
 }
 
-# --- 3.55 先注入 LogLine 方法（后面几处日志都要用它，必须先存在） ---
-$needLogMethod = ($src -notmatch '补丁：扫描日志')
+# --- 3.55 Inject LogLine first (required by the later logging changes) ---
+$needLogMethod = ($src -notmatch 'Patch: scan logging')
 if ($needLogMethod) {
     $logMethod = @'
-        // 补丁：扫描日志，写到 exe 同目录的 trophylog.txt
+        // Patch: write scan logs to trophylog.txt beside the exe.
         public static void LogLine(string s)
         {
             try
@@ -310,28 +313,28 @@ if ($needLogMethod) {
 '@
     try {
         $src = Insert-AfterCSharpMethod -Source $src -Signature 'public static string AppCommonPath()' -Text $logMethod
-        Write-Ok '已注入 LogLine 方法'
+        Write-Ok 'Injected LogLine method'
     } catch {
-        Write-Warn2 "注入 LogLine 失败：$($_.Exception.Message)"
+        Write-Warn2 "Failed to inject LogLine: $($_.Exception.Message)"
         $needLogMethod = $false
     }
 } else {
-    Write-Ok 'LogLine 已存在，跳过'
+    Write-Ok 'LogLine already exists; skipping'
 }
 
-# --- 3.56 重写 backgroundWorker1_DoWork：双目录扫描 + 逐条日志 ---
-# 原来只扫 /system_data/priv/appmeta/ 一个目录，且要求 param.sfo、nptitle.dat、
-# npbind.dat、TROPHY.TRP 四个文件全部取到、两次解析全部成功，才 gamelist.Add()。
-# 任何一步失败那个游戏就无声消失（catch 是空的）—— 这就是"能连上但列表不全"。
-# 现在：三个候选目录都扫、按 TitleId 去重、每一条都写进 trophylog.txt。
+# --- 3.56 Rewrite backgroundWorker1_DoWork: scan multiple directories and log each entry ---
+# Previously, only /system_data/priv/appmeta/ was scanned, and gamelist.Add() ran only if
+# param.sfo, nptitle.dat, npbind.dat, and TROPHY.TRP were all retrieved and both parses succeeded.
+# Any failure silently dropped the game (empty catch), causing "connected but incomplete list".
+# Now scan all candidate directories, deduplicate by TitleId, and log every entry to trophylog.txt.
 $hasDoWork = $src.Contains('private void backgroundWorker1_DoWork(object sender, DoWorkEventArgs e)')
-$needDoWorkPatch = ($src -notmatch '补丁：扫描两个 appmeta 目录') -and $hasDoWork
+$needDoWorkPatch = ($src -notmatch 'Patch: scan both appmeta directories') -and $hasDoWork
 if (-not $hasDoWork) {
-    Write-Warn2 '没找到 backgroundWorker1_DoWork，跳过扫描重写（不影响其他补丁）'
+    Write-Warn2 'backgroundWorker1_DoWork not found; skipping scan rewrite (other patches are unaffected)'
 }
 if ($needDoWorkPatch) {
     $newDoWork = @'
-        // 补丁：扫描两个 appmeta 目录，逐条写日志
+        // Patch: scan both appmeta directories and log each entry.
         private void backgroundWorker1_DoWork(object sender, DoWorkEventArgs e)
         {
             try
@@ -340,12 +343,13 @@ if ($needDoWorkPatch) {
 
                 string host = textBox1.Text.Trim();
                 string root = "ftp://" + host + ":2121/";
-                LogLine("=== 主机 " + host + " 开始连接 ===");
+                LogLine("=== Connecting to host " + host + " ===");
                 UpdateProgress("Connecting " + host);
 
-                // 不同固件、不同安装位置（内置盘 / 外置盘 / USB）下，appmeta 在不同的挂载点。
-                // 原来只扫第一项 —— 装在 /mnt/ext0 上的游戏（日志里出现过 ext0 挂载）全都看不到，
-                // 这就是"列表缺游戏、连日志里都没有"的直接原因。
+                // appmeta is mounted at different locations across firmware and install targets
+                // (internal / external / USB drives). Previously only the first location was
+                // scanned, so games installed on /mnt/ext0 were invisible (the logs showed ext0
+                // mounts). This directly caused games to be missing from the list and logs.
                 string[] dirs = new string[]
                 {
                     "system_data/priv/appmeta/",
@@ -368,7 +372,7 @@ if ($needDoWorkPatch) {
 
                     try
                     {
-                        LogLine("=== 开始扫描 appmeta === " + dir);
+                        LogLine("=== Starting appmeta scan === " + dir);
 
                         FtpWebRequest req = (FtpWebRequest)WebRequest.Create(url);
                         req.Credentials = new NetworkCredential("anonymous", "janeDoe@contoso.com");
@@ -389,7 +393,7 @@ if ($needDoWorkPatch) {
 
                                 entries++;
                                 total++;
-                                LogLine("列表 " + dir + " -> " + name);
+                                LogLine("Listing " + dir + " -> " + name);
 
                                 try
                                 {
@@ -398,7 +402,7 @@ if ($needDoWorkPatch) {
 
                                     byte[] paramsfo = DownloadFile(url + name + "/param.sfo");
                                     if (paramsfo.Length == 0)
-                                        throw new Exception("param.sfo 取不到");
+                                        throw new Exception("Could not retrieve param.sfo");
 
                                     info.param = paramsfo;
                                     var sfofile = PS4_Tools.PKG.SceneRelated.PARAM_SFO.Get_Param_SFO(info.param);
@@ -407,25 +411,25 @@ if ($needDoWorkPatch) {
                                     info.ContentID = sfofile.ContentID;
 
                                     if (string.IsNullOrEmpty(info.TitleId))
-                                        throw new Exception("param.sfo 里没有 TITLE_ID");
+                                        throw new Exception("TITLE_ID missing from param.sfo");
 
                                     if (seen.Contains(info.TitleId))
                                     {
                                         dup++;
-                                        LogLine("重复跳过 " + info.TitleId + " (" + name + ")");
+                                        LogLine("Skipping duplicate " + info.TitleId + " (" + name + ")");
                                         continue;
                                     }
 
                                     info.nptitle = DownloadFile(url + name + "/nptitle.dat");
                                     info.npbind = DownloadFile(url + name + "/npbind.dat");
                                     if (info.npbind.Length == 0)
-                                        throw new Exception("npbind.dat 取不到");
+                                        throw new Exception("Could not retrieve npbind.dat");
 
                                     var bindinfo = new PS4_Tools.PKG.SceneRelated.NP_Bind(info.npbind);
                                     string tmpurl = root + "user/trophy/conf/" + bindinfo.Nptitle + "/";
                                     info.TrophyFile = DownloadFile(tmpurl + "TROPHY.TRP");
                                     if (info.TrophyFile.Length == 0)
-                                        throw new Exception("TROPHY.TRP 取不到 (npcommid=" + bindinfo.Nptitle + ")");
+                                        throw new Exception("Could not retrieve TROPHY.TRP (npcommid=" + bindinfo.Nptitle + ")");
 
                                     seen.Add(info.TitleId);
                                     gamelist.Add(info);
@@ -435,27 +439,27 @@ if ($needDoWorkPatch) {
                                 }
                                 catch (Exception ex)
                                 {
-                                    // 补丁：记录跳过原因，不再静默丢弃
+                                    // Patch: record the reason for skipping instead of silently dropping the entry.
                                     UpdateProgress("Skip " + name + " : " + ex.Message);
-                                    LogLine("跳过 " + name + " : " + ex.Message);
+                                    LogLine("Skipping " + name + " : " + ex.Message);
                                 }
                             }
                         }
                     }
                     catch (Exception ex)
                     {
-                        LogLine("目录不可用 " + dir + " : " + ex.Message);
+                        LogLine("Directory unavailable " + dir + " : " + ex.Message);
                     }
 
-                    LogLine("--- " + dir + " 原始行=" + raw + " 目录行=" + entries + " 成功=" + ok + " ---");
+                    LogLine("--- " + dir + " raw lines=" + raw + " directory lines=" + entries + " succeeded=" + ok + " ---");
                 }
 
-                LogLine("=== 完成 条目=" + total + " 加入=" + added + " 重复=" + dup + " 跳过=" + (total - added - dup) + " ===");
+                LogLine("=== Complete: entries=" + total + " added=" + added + " duplicates=" + dup + " skipped=" + (total - added - dup) + " ===");
                 UpdateProgress("Found " + added + " games, skipped " + (total - added - dup) + " (see trophylog.txt)");
             }
             catch (Exception ex)
             {
-                LogLine("致命错误 : " + ex.ToString());
+                LogLine("Fatal error: " + ex.ToString());
                 MessageBox.Show("Error " + ex.Message, "Error while loading game data");
             }
         }
@@ -464,9 +468,9 @@ if ($needDoWorkPatch) {
         -Signature 'private void backgroundWorker1_DoWork(object sender, DoWorkEventArgs e)' `
         -NewText $newDoWork
 
-    # 两个解析辅助方法：ls -l 和 MLSD 两种列表格式都认
+    # Two parsing helpers: recognize both ls -l and MLSD listing formats.
     $helpers = @'
-        // 补丁：只认目录行
+        // Patch: match directory entries only.
         private static bool LooksLikeDir(string line)
         {
             if (string.IsNullOrEmpty(line)) return false;
@@ -477,7 +481,7 @@ if ($needDoWorkPatch) {
             return false;
         }
 
-        // 补丁：目录名一律取最后一个字段（ls 日期会补位，固定下标会错）
+        // Patch: always use the last field as the directory name (ls dates can shift fields, invalidating fixed indexes).
         private static string LastField(string line)
         {
             string[] parts = line.Split(new char[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
@@ -488,24 +492,24 @@ if ($needDoWorkPatch) {
     try {
         $src = Insert-AfterCSharpMethod -Source $src -Signature 'public static void LogLine(string s)' -Text $helpers
     } catch {
-        Write-Warn2 "辅助方法注入失败：$($_.Exception.Message)"
+        Write-Warn2 "Failed to inject helper methods: $($_.Exception.Message)"
     }
 
-    Write-Ok '已重写 DoWork：三目录扫描、按 TitleId 去重、逐条写日志'
+    Write-Ok 'Rewrote DoWork: scan three directories, deduplicate by TitleId, and log each entry'
 } else {
-    Write-Ok 'DoWork 已是多目录版本，跳过'
+    Write-Ok 'DoWork already supports multiple directories; skipping'
 }
 
-# --- 3.57 扫描完成回调：先清空再填充 ---
-# 原实现只有 comboBox1.Items.Add()，从不 Clear。每点一次连接就再累加一遍，
-# 列表里同一个游戏重复 N 次。顺便按标题去重（同名不同区服的条目会让
-# comboBox1_SelectedIndexChanged 里的 gamelist.Single(...) 抛异常）。
-$needUiPatch = ($src -notmatch '补丁：每次扫描先清空')
+# --- 3.57 Scan-complete callback: clear before filling ---
+# The original only called comboBox1.Items.Add(), never Clear. Each connection added the list
+# again, so a game appeared N times. Also deduplicate by title (entries with the same title in
+# different regions make gamelist.Single(...) in comboBox1_SelectedIndexChanged throw).
+$needUiPatch = ($src -notmatch 'Patch: clear list before each scan')
 if ($needUiPatch) {
     $newCompleted = @'
         private void backgroundWorker1_RunWorkerCompleted(object sender, RunWorkerCompletedEventArgs e)
         {
-            // 补丁：每次扫描先清空，否则重复扫描会一直累加
+            // Patch: clear the list before every scan to avoid accumulating duplicates.
             comboBox1.Items.Clear();
 
             System.Collections.Generic.HashSet<string> titles =
@@ -515,7 +519,7 @@ if ($needUiPatch) {
                 if (!titles.Add(gamelist[i].Title)) continue;
                 comboBox1.Items.Add(gamelist[i].Title);
             }
-            LogLine("界面加入 " + comboBox1.Items.Count + " 条（gamelist=" + gamelist.Count + "）");
+            LogLine("Added to UI: " + comboBox1.Items.Count + " entries (gamelist=" + gamelist.Count + ")");
 
             if (gamelist.Count != 0)
             {
@@ -529,88 +533,89 @@ if ($needUiPatch) {
         $src = Replace-CSharpMethod -Source $src `
             -Signature 'private void backgroundWorker1_RunWorkerCompleted(object sender, RunWorkerCompletedEventArgs e)' `
             -NewText $newCompleted
-        Write-Ok '列表回调已改为"先清空 + 按标题去重"'
+        Write-Ok 'List callback now clears first and deduplicates by title'
     } catch {
-        Write-Warn2 "列表回调补丁跳过：$($_.Exception.Message)"
+        Write-Warn2 "List callback patch skipped: $($_.Exception.Message)"
     }
 
-    # Single() 在有重名时抛 InvalidOperationException，换成 FirstOrDefault()
+    # Single() throws InvalidOperationException when titles repeat; replace with FirstOrDefault().
     $before = $src
     $src = $src -replace 'gamelist\.Single\(', 'gamelist.FirstOrDefault('
-    if ($src -ne $before) { Write-Ok 'gamelist.Single -> FirstOrDefault（避免重名崩溃）' }
+    if ($src -ne $before) { Write-Ok 'gamelist.Single -> FirstOrDefault (prevents crashes on duplicate titles)' }
 } else {
-    Write-Ok '列表回调补丁已存在，跳过'
+    Write-Ok 'List callback patch already present; skipping'
 }
 
-# --- 3.58 param.sfo 的 TITLE 按 UTF-8 写 ---
-# PS4 的 param.sfo 里字符串是 UTF-8，但 PS4_Tools 的 PARAM_SFO.SaveSFO()
-# 用系统 ANSI 代码页写（中文 Windows 上是 GBK）。于是 "Unlocker for 龍が如く"
-# 写回去就是乱码，XMB 里的应用名、pkg 文件名一起坏。
-# 这里用 SfoUtil 按 UTF-8 重写 TITLE（写完回读校验，失败就保留原文件）。
-$needSfoTitlePatch = ($src -notmatch '补丁：自己按 UTF-8 解原始')
+# --- 3.58 Write param.sfo TITLE as UTF-8 ---
+# Strings in PS4 param.sfo are UTF-8, but PS4_Tools PARAM_SFO.SaveSFO() writes using the system
+# ANSI code page (GBK on Chinese Windows). A title such as "Unlocker for a Japanese game" would
+# be corrupted when saved, breaking the app name in XMB and the pkg filename.
+# Use SfoUtil to rewrite TITLE as UTF-8 (read back to verify; preserve the original file on failure).
+$needSfoTitlePatch = ($src -notmatch 'Patch: read the original param.sfo title as UTF-8')
 if ($needSfoTitlePatch) {
     $anchor = '    //save the title as Unlocker For'
     $before = $src
-    $inject = "    // 补丁：自己按 UTF-8 解原始 param.sfo 的标题（sfo.Title 是库按 ANSI 解出来的）`r`n" +
+    $inject = "    // Patch: read the original param.sfo title as UTF-8 (sfo.Title was decoded by the library using ANSI)`r`n" +
               "    string realTitle = SfoUtil.Enabled ? SfoUtil.GetString(result.param, `"TITLE`") : sfo.Title;`r`n" +
               "    if (string.IsNullOrEmpty(realTitle)) realTitle = sfo.Title;`r`n`r`n" +
               $anchor
     $src = $src.Replace($anchor, $inject)
-    if ($src -eq $before) { Write-Warn2 '没找到 "//save the title as Unlocker For"，跳过标题编码补丁' }
+    if ($src -eq $before) { Write-Warn2 'Could not find "//save the title as Unlocker For"; skipping title encoding patch' }
 
     $before = $src
     $src = $src.Replace('tempitem.Value = "Unlocker for " + sfo.Title;',
                         'tempitem.Value = "Unlocker for " + realTitle;')
-    if ($src -eq $before) { Write-Warn2 '没找到 TITLE 赋值行' }
+    if ($src -eq $before) { Write-Warn2 'Could not find TITLE assignment line' }
 
     $saveCall = 'sfo.SaveSFO(sfo, AppCommonPath() + @"CONTENTS\sce_sys\param.sfo");'
     $before = $src
     $src = $src.Replace($saveCall, $saveCall + "`r`n" +
-        "    // 补丁：SaveSFO 按 ANSI 写字符串，中/日文标题会乱码 —— 用 UTF-8 再写一次 TITLE`r`n" +
+        "    // Patch: SaveSFO writes strings as ANSI, corrupting non-English titles; rewrite TITLE as UTF-8`r`n" +
         "    try`r`n" +
         "    {`r`n" +
         "        SfoUtil.SetString(AppCommonPath() + @`"CONTENTS\sce_sys\param.sfo`", `"TITLE`", `"Unlocker for `" + realTitle);`r`n" +
-        "        LogLine(`"标题按 UTF-8 写入: Unlocker for `" + realTitle);`r`n" +
+        "        LogLine(`"Title written as UTF-8: Unlocker for `" + realTitle);`r`n" +
         "    }`r`n" +
         "    catch (Exception ex)`r`n" +
         "    {`r`n" +
-        "        LogLine(`"标题修正失败（保留原样）: `" + ex.Message);`r`n" +
+        "        LogLine(`"Title correction failed (keeping original): `" + ex.Message);`r`n" +
         "    }")
-    if ($src -eq $before) { Write-Warn2 '没找到 sfo.SaveSFO 调用行' }
+    if ($src -eq $before) { Write-Warn2 'Could not find sfo.SaveSFO call' }
 
-    # pkg 文件名也跟着用正确的标题，否则文件名同样是乱码
+    # Also use the correct title for the pkg filename to prevent filename corruption.
     $before = $src
     $src = $src.Replace('RemoveSpecialCharacters(sfo.Title)', 'RemoveSpecialCharacters(realTitle)')
-    if ($src -eq $before) { Write-Warn2 '没找到文件名里的 sfo.Title' }
+    if ($src -eq $before) { Write-Warn2 'Could not find sfo.Title in filename expression' }
 
-    Write-Ok '标题改为按 UTF-8 写入（含 pkg 文件名）'
+    Write-Ok 'Title is now written as UTF-8 (including the pkg filename)'
 } else {
-    Write-Ok '标题编码补丁已存在，跳过'
+    Write-Ok 'Title encoding patch already present; skipping'
 }
 
-# --- 3.585（已停用）pkg 文件名保持原样 ---
-# 曾经把文件名改成纯 ASCII，实测非 ASCII 文件名在 PS4 上安装正常，
-# 既然没必要就不引入额外变量。`TitleIdUtil.SafePkgName` 保留备用。
+# --- 3.585 (disabled) Keep pkg filenames unchanged ---
+# Filenames were previously changed to ASCII-only; testing confirmed non-ASCII filenames install
+# correctly on PS4. Since the change is unnecessary, do not introduce another variable.
+# `TitleIdUtil.SafePkgName` is retained as a fallback.
 
-# --- 3.59 CONTENT_ID 自检 ---
-# PS4 装不上 pkg 最常见的原因之一：CONTENT_ID 的中间段和 TITLE_ID 不一致。
-# 原代码用 tempitem.Value.Replace(sfo.TitleID, ...)，而 sfo.TitleID 在循环里
-# 可能已经被改成新值（取决于库是否缓存），Replace 就成了空操作 —— 结果
-# TITLE_ID=XDPX12345 而 CONTENT_ID 还是 CUSA04893，安装直接被拒。
-# 这里不猜，打包前把两个值读出来核对，不一致就按 TITLE_ID 重建 CONTENT_ID。
-$needCidBlock = ($src -notmatch '补丁：CONTENT_ID 自检')
-$needPkgBlock = ($src -notmatch 'pkg 未生成')
+# --- 3.59 CONTENT_ID validation ---
+# A common reason the PS4 rejects a pkg is a mismatch between the middle segment of CONTENT_ID
+# and TITLE_ID. The original code uses tempitem.Value.Replace(sfo.TitleID, ...), but sfo.TitleID
+# may already have been changed in the loop (depending on library caching), making Replace a
+# no-op. The result is TITLE_ID=XDPX12345 while CONTENT_ID remains CUSA04893, and installation is
+# rejected. Read and verify both values before packaging; rebuild CONTENT_ID from TITLE_ID if needed.
+$needCidBlock = ($src -notmatch 'Patch: CONTENT_ID validation')
+$needPkgBlock = ($src -notmatch 'pkg not generated')
 $needCidCheck = ($needCidBlock -or $needPkgBlock)
 if ($needCidCheck) {
     $cidBlock = @'
-    // 补丁：CONTENT_ID 自检 —— 中间段必须等于 TITLE_ID，否则 PS4 会拒绝安装
+    // Patch: validate CONTENT_ID — its middle segment must match TITLE_ID or PS4 rejects installation.
     try
     {
         string sfoPath = AppCommonPath() + @"CONTENTS\sce_sys\param.sfo";
         byte[] sfoBytes = File.ReadAllBytes(sfoPath);
         string tidNow = SfoUtil.GetString(sfoBytes, "TITLE_ID");
         string cidNow = SfoUtil.GetString(sfoBytes, "CONTENT_ID");
-        LogLine("param.sfo 自检: TITLE_ID=" + tidNow + "  CONTENT_ID=" + cidNow);
+        LogLine("param.sfo validation: TITLE_ID=" + tidNow + "  CONTENT_ID=" + cidNow);
 
         if (!string.IsNullOrEmpty(tidNow) && !string.IsNullOrEmpty(cidNow))
         {
@@ -622,20 +627,20 @@ if ($needCidCheck) {
                 {
                     SfoUtil.SetString(sfoPath, "CONTENT_ID", fixedCid);
                     sfo = new Param_SFO.PARAM_SFO(sfoPath);
-                    LogLine("CONTENT_ID 与 TITLE_ID 不一致，已重建为 " + fixedCid);
+                    LogLine("CONTENT_ID did not match TITLE_ID; rebuilt as " + fixedCid);
                 }
                 else
                 {
-                    // 默认只记录不改：原版工具靠 Replace 改 CONTENT_ID，
-                    // 那条路已经验证能装。多改一次反而可能破坏格式。
-                    LogLine("CONTENT_ID 与 TITLE_ID 不一致（默认不改；需要时 unlocker.ini 写 cidfix=1）: 建议值 " + fixedCid);
+                    // Log without modifying by default: the original tool's Replace-based CONTENT_ID
+                    // change is verified to install correctly; another modification could damage the format.
+                    LogLine("CONTENT_ID did not match TITLE_ID (unchanged by default; set cidfix=1 in unlocker.ini to fix): suggested value " + fixedCid);
                 }
             }
         }
     }
     catch (Exception ex)
     {
-        LogLine("param.sfo 自检失败: " + ex.Message);
+        LogLine("param.sfo validation failed: " + ex.Message);
     }
 
 '@
@@ -643,22 +648,22 @@ if ($needCidCheck) {
     if ($needCidBlock) {
     $before = $src
     $src = $src.Replace($anchorGp4, $cidBlock + $anchorGp4)
-    if ($src -eq $before) { Write-Warn2 '没找到 "Creating GP4 Project"，CONTENT_ID 自检未插入' }
+    if ($src -eq $before) { Write-Warn2 'Could not find "Creating GP4 Project"; CONTENT_ID validation was not inserted' }
     }
 
     $pkgBlock = @'
-    // 补丁：确认 orbis-pub-cmd 真的产出了 pkg（失败时这里能看出来）
+    // Patch: confirm that orbis-pub-cmd actually produced a pkg (failures are visible here).
     try
     {
         string builtPkg = saveFileDialog1.SelectedPath + @"\" + sfo.ContentID + "-A" + sfo.APP_VER.Replace(".", "") + "-V" + version.Replace(".", "") + ".pkg";
         if (File.Exists(builtPkg))
-            LogLine("pkg 已生成: " + builtPkg + "  (" + new FileInfo(builtPkg).Length + " 字节)");
+            LogLine("pkg created: " + builtPkg + "  (" + new FileInfo(builtPkg).Length + " bytes)");
         else
-            LogLine("pkg 未生成，orbis-pub-cmd 可能失败: " + builtPkg);
+            LogLine("pkg not generated; orbis-pub-cmd may have failed: " + builtPkg);
     }
     catch (Exception ex)
     {
-        LogLine("检查 pkg 失败: " + ex.Message);
+        LogLine("Failed to check pkg: " + ex.Message);
     }
 
 '@
@@ -666,22 +671,22 @@ if ($needCidCheck) {
     if ($needPkgBlock) {
     $before = $src
     $src = $src.Replace($anchorRename, $anchorRename + "`r`n" + $pkgBlock)
-    if ($src -eq $before) { Write-Warn2 '没找到 "Renaming PKG"，pkg 存在性检查未插入' }
+    if ($src -eq $before) { Write-Warn2 'Could not find "Renaming PKG"; pkg existence check was not inserted' }
     }
 
-    Write-Ok '已加入 CONTENT_ID 自检与 pkg 产出检查'
+    Write-Ok 'Added CONTENT_ID validation and pkg output check'
 } else {
-    Write-Ok 'CONTENT_ID 自检已存在，跳过'
+    Write-Ok 'CONTENT_ID validation already present; skipping'
 }
 
-# --- 3.60 手动添加游戏（一键读四件套）---
-# 原程序本来有手动模式（pnlManual + btnParam/btnTrophy/btnNptitle/btnNpBind），
-# 但面板显不显示取决于 Properties.Settings.Default.AppType，默认是 FTP，
-# 所以很多人根本看不到那个入口；而且要点四次文件对话框，很麻烦。
-# 这里加：Ctrl+M 选一个文件夹，一次性读入 param.sfo / nptitle.dat /
-# npbind.dat / trophy00.trp，加进列表并选中，接着按原有的"生成 PKG"即可。
-# Ctrl+1/2/3 切换 FTP / 手动 / PKG 三个面板。
-$needManualAdd = ($src -notmatch '补丁：Ctrl\+M')
+# --- 3.60 Manually add a game (read all four files at once) ---
+# The original program already had a manual mode (pnlManual + btnParam/btnTrophy/btnNptitle/btnNpBind),
+# but panel visibility depends on Properties.Settings.Default.AppType, which defaults to FTP.
+# Many users could not see the entry point, and opening four file dialogs was cumbersome.
+# Add Ctrl+M to select one folder and read param.sfo / nptitle.dat / npbind.dat / trophy00.trp
+# at once, add it to the list and select it; then use the existing "Build PKG" action.
+# Ctrl+1/2/3 switches among the FTP / Manual / PKG panels.
+$needManualAdd = ($src -notmatch 'Patch: Ctrl\+M')
 if ($needManualAdd) {
     $newLoad = @'
         private void Form1_Load(object sender, EventArgs e)
@@ -702,10 +707,10 @@ if ($needManualAdd) {
                     break;
             }
 
-            // 补丁：Ctrl+M 从文件夹添加游戏；Ctrl+1/2/3 切换面板
+            // Patch: Ctrl+M adds a game from a folder; Ctrl+1/2/3 switches panels.
             this.KeyPreview = true;
             this.KeyDown += Patched_KeyDown;
-            LogLine("快捷键：Ctrl+M 添加游戏，Ctrl+1/2/3 切换 FTP/手动/PKG 面板");
+            LogLine("Shortcuts: Ctrl+M adds a game; Ctrl+1/2/3 switches FTP/Manual/PKG panels");
         }
 
         private void Patched_KeyDown(object sender, KeyEventArgs e)
@@ -742,13 +747,13 @@ if ($needManualAdd) {
             pnlPKG.Visible = (which == 2);
         }
 
-        // 选一个文件夹，把 param.sfo / nptitle.dat / npbind.dat / trophy00.trp 一次读进来。
-        // 目录结构随意：这四个文件在文件夹里、或在 sce_sys 子目录里都能找到。
+        // Select a folder and read param.sfo / nptitle.dat / npbind.dat / trophy00.trp at once.
+        // The layout can vary; the files are found in the selected folder or its sce_sys subdirectory.
         public void AddGameFromFolder()
         {
             using (FolderBrowserDialog dlg = new FolderBrowserDialog())
             {
-                dlg.Description = "选择一个包含 param.sfo / nptitle.dat / npbind.dat / trophy00.trp 的文件夹";
+                dlg.Description = "Select a folder containing param.sfo / nptitle.dat / npbind.dat / trophy00.trp";
                 if (dlg.ShowDialog() != DialogResult.OK)
                     return;
 
@@ -763,15 +768,15 @@ if ($needManualAdd) {
                     if (pTrophy == null) pTrophy = GameFile.Find(dir, "trophy.trp");
                     if (pTrophy == null) pTrophy = GameFile.Find(dir, "TROPHY.TRP");
 
-                    if (pParam == null) throw new Exception("文件夹里找不到 param.sfo");
-                    if (pNptitle == null) throw new Exception("文件夹里找不到 nptitle.dat");
-                    if (pNpbind == null) throw new Exception("文件夹里找不到 npbind.dat");
-                    if (pTrophy == null) throw new Exception("文件夹里找不到 trophy00.trp / trophy.trp / TROPHY.TRP");
+                    if (pParam == null) throw new Exception("param.sfo not found in folder");
+                    if (pNptitle == null) throw new Exception("nptitle.dat not found in folder");
+                    if (pNpbind == null) throw new Exception("npbind.dat not found in folder");
+                    if (pTrophy == null) throw new Exception("trophy00.trp / trophy.trp / TROPHY.TRP not found in folder");
 
                     byte[] param = File.ReadAllBytes(pParam);
                     var sfo = PS4_Tools.PKG.SceneRelated.PARAM_SFO.Get_Param_SFO(param);
                     if (string.IsNullOrEmpty(sfo.TitleID))
-                        throw new Exception("param.sfo 里没有 TITLE_ID");
+                        throw new Exception("TITLE_ID missing from param.sfo");
 
                     GameInfo info = new GameInfo();
                     info.param = param;
@@ -788,14 +793,14 @@ if ($needManualAdd) {
                         comboBox1.Items.Add(info.Title);
                     comboBox1.SelectedItem = info.Title;
 
-                    LogLine("手动添加: " + info.Title + "  " + info.TitleId + "  来源 " + dir);
-                    MessageBox.Show("已添加：" + info.Title + "\r\nTitle ID：" + info.TitleId
-                        + "\r\n\r\n现在点生成 PKG 即可。", "添加游戏");
+                    LogLine("Manually added: " + info.Title + "  " + info.TitleId + "  Source: " + dir);
+                    MessageBox.Show("Added: " + info.Title + "\r\nTitle ID: " + info.TitleId
+                        + "\r\n\r\nClick Build PKG to continue.", "Add Game");
                 }
                 catch (Exception ex)
                 {
-                    LogLine("手动添加失败: " + ex.Message);
-                    MessageBox.Show("添加失败：" + ex.Message, "添加游戏");
+                    LogLine("Manual add failed: " + ex.Message);
+                    MessageBox.Show("Add failed: " + ex.Message, "Add Game");
                 }
             }
         }
@@ -804,80 +809,81 @@ if ($needManualAdd) {
         $src = Replace-CSharpMethod -Source $src `
             -Signature 'private void Form1_Load(object sender, EventArgs e)' `
             -NewText $newLoad
-        Write-Ok '已加入 Ctrl+M 手动添加游戏'
+        Write-Ok 'Added Ctrl+M manual game-add shortcut'
     } catch {
-        Write-Warn2 "手动添加补丁跳过：$($_.Exception.Message)"
+        Write-Warn2 "Manual-add patch skipped: $($_.Exception.Message)"
     }
 } else {
-    Write-Ok '手动添加快捷键已存在，跳过'
+    Write-Ok 'Manual-add shortcut already exists; skipping'
 }
 
-# --- 3.6 让"跳过"可见 ---
-# Form1.cs 里有 5 处空的 catch (Exception ex) { }，只有 appmeta 那个循环里的
-# 能访问 splitt。所以只替换**第一处**，而且不引用 splitt（否则 CS0103）。
-$needSkipLogPatch = ($src -notmatch '补丁：记录跳过原因')
+# --- 3.6 Make skipped entries visible ---
+# Form1.cs has five empty catch (Exception ex) { } blocks; only the one in the appmeta loop
+# can access splitt. Replace only the first matching block and do not reference splitt (avoids CS0103).
+$needSkipLogPatch = ($src -notmatch 'Patch: log skipped entries')
 if ($needSkipLogPatch) {
-    # 关键：不能取"第一个"空 catch —— 文件里有 5 个，只有 appmeta 那个能访问 splitt。
-    # 先用 appmeta 独有的 "!= \"..\"" 判断定位（它是最后一个），再找它后面的第一个 catch。
+    # Important: do not select the first empty catch; there are five, and only the appmeta one
+    # can access splitt. Locate it using the appmeta-specific "!= \"..\"" check (the last one),
+    # then find the first catch after it.
     $rx     = [regex]'(?s)catch \(Exception ex\)\s*\{\s*\}'
     $anchor = 'splitt[splitt.Length - 1] != ".."'
     $ai     = $src.LastIndexOf($anchor)
 
     if ($ai -lt 0) {
-        Write-Warn2 '找不到 appmeta 的 ".." 判断，跳过原因补丁未应用'
+        Write-Warn2 'Could not find appmeta ".." check; skip-reason patch not applied'
     } else {
         $cm = $rx.Match($src.Substring($ai))
         if (-not $cm.Success) {
-            Write-Warn2 '该判断之后没有空 catch，跳过原因补丁未应用'
+            Write-Warn2 'No empty catch after that check; skip-reason patch not applied'
         } else {
             if ($needLogMethod) {
-                $repl = "catch (Exception ex)`r`n                {`r`n                    UpdateProgress(`"补丁：记录跳过原因 `" + ex.Message);`r`n                    LogLine(`"跳过 : `" + ex.Message);`r`n                }"
+                $repl = "catch (Exception ex)`r`n                {`r`n                    UpdateProgress(`"Patch: log skipped entries `" + ex.Message);`r`n                    LogLine(`"Skipping: `" + ex.Message);`r`n                }"
             } else {
-                $repl = "catch (Exception ex)`r`n                {`r`n                    UpdateProgress(`"补丁：记录跳过原因 `" + ex.Message);`r`n                }"
+                $repl = "catch (Exception ex)`r`n                {`r`n                    UpdateProgress(`"Patch: log skipped entries `" + ex.Message);`r`n                }"
             }
             $start = $ai + $cm.Index
             $src = $src.Substring(0, $start) + $repl + $src.Substring($start + $cm.Length)
-            Write-Ok '被跳过的游戏会记录原因（已定位到 appmeta 的那个 catch）'
+            Write-Ok 'Skipped games will have a logged reason (updated the appmeta catch block)'
         }
     }
 } else {
-    Write-Ok '跳过原因提示已存在，跳过'
+    Write-Ok 'Skip-reason logging already present; skipping'
 }
 
-# --- 3.7 扫描日志文件 ---
-# 进度条刷得太快看不清，落一份文件到 exe 同目录。
-# 注意：LogLine 方法由 3.55 注入，这里只负责插入调用点。
-$needLogPatch = ($src -notmatch '=== 开始扫描 appmeta ===')
+# --- 3.7 Scan log file ---
+# The progress bar updates too quickly to read; write a log file beside the exe.
+# Note: the LogLine method is injected in 3.55; this section only adds call sites.
+$needLogPatch = ($src -notmatch '=== Starting appmeta scan ===')
 if ($needLogPatch) {
-    # 扫描起点打个标记
+    # Mark the start of scanning.
     $before = $src
     $src = $src -replace '(url = "ftp://" \+ textBox1\.Text \+ ":2121/system_data/priv/appmeta/";)',
-        "LogLine(`"=== 开始扫描 appmeta ===`");`r`n            `$1"
-    if ($src -eq $before) { Write-Warn2 '没找到 appmeta 的 url 赋值行，日志少了起点标记' }
+        "LogLine(`"=== Starting appmeta scan ===`");`r`n            `$1"
+    if ($src -eq $before) { Write-Warn2 'Could not find appmeta URL assignment; the log will be missing its start marker' }
 
-    # 记录每个成功解析的游戏
+    # Log each successfully parsed game.
     $before = $src
     $src = $src -replace 'info\.ContentID = sfofile\.ContentID;',
         "info.ContentID = sfofile.ContentID;`r`n                    LogLine(`"OK   `" + info.Title + `"  `" + info.TitleId);"
-    if ($src -eq $before) { Write-Warn2 '没找到 info.ContentID 赋值行，日志少了成功记录' }
+    if ($src -eq $before) { Write-Warn2 'Could not find info.ContentID assignment; the log will be missing success records' }
 
-    Write-Ok '扫描结果会写入 trophylog.txt'
+    Write-Ok 'Scan results will be written to trophylog.txt'
 } else {
-    Write-Ok '扫描日志调用点已存在，跳过'
+    Write-Ok 'Scan logging call sites already present; skipping'
 }
 
-# ---------- 4. 修正引用（可选） ----------
-# 原 csproj 有两处无法在干净环境编译：
-#   1) PARAM.SFO 的 HintPath 指向作者的 ..\..\..\..\GitHub\PS3Tools\...
-#   2) ProjectReference 指向仓库里根本不存在的 ..\PS4_Tools\PS4_Tools.csproj
-# 拿 bin\Release 里的预编译 DLL 顶掉这两个引用即可。
+# ---------- 4. Fix references (optional) ----------
+# The original csproj has two references that prevent builds in a clean environment:
+#   1) PARAM.SFO HintPath points to the author's ..\..\..\..\GitHub\PS3Tools\...
+#   2) ProjectReference points to ..\PS4_Tools\PS4_Tools.csproj, which is absent from the repository.
+# Replace both with prebuilt DLLs from bin\Release.
 if ($ReferenceDir) {
-    Write-Step "修正 csproj 引用 -> $ReferenceDir"
+    Write-Step "Fixing csproj references -> $ReferenceDir"
 
     $ps4ToolsDll = Join-Path $ReferenceDir 'PS4_Tools.dll'
     $paramSfoDll = Join-Path $ReferenceDir 'PARAM.SFO.dll'
-    if (-not (Test-Path $ps4ToolsDll)) { throw "找不到 $ps4ToolsDll" }
-    if (-not (Test-Path $paramSfoDll)) { throw "找不到 $paramSfoDll" }
+    if (-not (Test-Path $ps4ToolsDll)) { throw "Not found: $ps4ToolsDll" }
+    if (-not (Test-Path $paramSfoDll)) { throw "Not found: $paramSfoDll" }
 
     [xml]$doc = Get-Content $csproj -Raw -Encoding UTF8
     $msbNs = 'http://schemas.microsoft.com/developer/msbuild/2003'
@@ -888,14 +894,14 @@ if ($ReferenceDir) {
     if ($ref) {
         $hp = $ref.SelectSingleNode('m:HintPath', $ns)
         if (-not $hp) {
-            # 必须带命名空间，否则会写成 xmlns=""，MSBuild 直接忽略该节点
+            # The namespace is required; otherwise it becomes xmlns="" and MSBuild ignores the node.
             $hp = $doc.CreateElement('HintPath', $msbNs)
             [void]$ref.AppendChild($hp)
         }
         $hp.InnerText = $paramSfoDll
-        Write-Ok 'PARAM.SFO 引用已指向本地 DLL'
+        Write-Ok 'PARAM.SFO reference now points to the local DLL'
     } else {
-        Write-Warn2 '没找到 PARAM.SFO 引用节点'
+        Write-Warn2 'PARAM.SFO reference node not found'
     }
 
     $pr = $doc.SelectSingleNode('//m:ProjectReference', $ns)
@@ -906,25 +912,25 @@ if ($ReferenceDir) {
         $hp.InnerText = $ps4ToolsDll
         [void]$node.AppendChild($hp)
         [void]$pr.ParentNode.ReplaceChild($node, $pr)
-        Write-Ok 'ProjectReference 已替换为对 PS4_Tools.dll 的引用'
+        Write-Ok 'Replaced ProjectReference with a reference to PS4_Tools.dll'
     } else {
-        Write-Ok '没有 ProjectReference，跳过'
+        Write-Ok 'No ProjectReference; skipping'
     }
 
     $doc.Save($csproj)
 }
 
-# ---------- 5. 备份并写回 ----------
+# ---------- 5. Back up and write changes ----------
 if ($needTitlePatch -or $needNamePatch -or $needFtpPortPatch -or $needFtpListPatch -or $needDownloadPatch -or $needSkipLogPatch -or $needLogPatch -or $needLogMethod -or $needDoWorkPatch -or $needUiPatch -or $needSfoTitlePatch -or $needCidCheck) {
     $bak = "$form.bak"
     if (-not (Test-Path $bak)) {
         Copy-Item $form $bak
-        Write-Ok "已备份 $bak"
+        Write-Ok "Backed up to $bak"
     }
 
     [System.IO.File]::WriteAllText($form, $src, [System.Text.Encoding]::UTF8)
-    Write-Ok 'Form1.cs 补丁完成'
+    Write-Ok 'Form1.cs patch complete'
 }
 
 Write-Host ''
-Write-Host '下一步：build.bat 或直接用 VS 打开 TrophyUnlocker.csproj 编译' -ForegroundColor Cyan
+Write-Host 'Next: run build.bat or open TrophyUnlocker.csproj in Visual Studio to build' -ForegroundColor Cyan

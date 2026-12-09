@@ -110,7 +110,7 @@ void gfx_frame_rect(int x, int y, int w, int h, int t, uint32_t color)
     gfx_fill(x + w - t, y, t, h, color);
 }
 
-/* 给 font.c 用：把一块 8bit 灰度贴到当前缓冲（带简单 alpha 混合） */
+/* Used by font.c: blits an 8-bit grayscale bitmap to the current buffer (with simple alpha blending). */
 void gfx_blit_alpha(int x, int y, const uint8_t *src, int w, int h, int pitch, uint32_t color)
 {
     if (!s_ready)
@@ -171,9 +171,10 @@ void gfx_present(void)
         logged = 1;
     }
 
-    /* 不依赖 flip event 队列：equeue 没事件时原实现会一直等（或立刻返回），
-       首帧出不来 -> 系统启动画面一直盖着 -> 启动超时 CE-34878-0。
-       改成轮询 flip status + 兜底等待，保证每帧都能推进。 */
+    /* Do not depend on the flip event queue: the original implementation would wait forever
+       (or return immediately) when equeue had no events.
+       The first frame would never appear, the system startup screen would remain, and startup
+       would time out with CE-34878-0. Poll flip status with a fallback wait to ensure each frame progresses. */
     for (int i = 0; i < 30; i++) {
         OrbisVideoOutFlipStatus st;
 
@@ -194,7 +195,7 @@ void gfx_shutdown(void)
 
     s_ready = 0;
 
-    /* 每一步都写日志：万一清理本身崩了，最后一行能直接指出是哪一步 */
+    /* Log every step so that if cleanup itself crashes, the last line identifies the failing step. */
     log_str("gfx: delete equeue\n");
     sceKernelDeleteEqueue(s_flipQueue);
 

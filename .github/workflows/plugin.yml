@@ -1,6 +1,6 @@
 name: build prx
 
-# main 上不动；功能分支（feat/**）推上去会自动构建，方便试新功能。
+# Do not change main; pushes to feature branches (feat/**) build automatically for easy testing.
 on:
   push:
     branches:
@@ -11,7 +11,7 @@ jobs:
   prx:
     runs-on: ubuntu-latest
 
-    # 构建后把 prx 和编译日志推到 prx-builds 分支，方便直接取用
+    # Push the PRX and build log to the prx-builds branch after building for easy access.
     permissions:
       contents: write
 
@@ -57,7 +57,7 @@ jobs:
             build.log
           if-no-files-found: warn
 
-      - name: 发布到 prx-builds 分支
+      - name: Publish to prx-builds branch
         if: always()
         run: |
           set -e
@@ -74,7 +74,7 @@ jobs:
           if [ -f build.log ]; then git add -f build.log; fi
 
           if git diff --cached --quiet; then
-            echo '没有可提交的产物'
+            echo 'No artifacts to commit'
             exit 0
           fi
 

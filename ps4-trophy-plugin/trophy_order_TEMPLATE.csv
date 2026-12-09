@@ -1,19 +1,19 @@
-﻿# 奖杯解锁顺序表模板（给 pkg 版解锁器用）
+# Trophy unlock order template (for the PKG unlocker)
 #
-# 用法：在 PkgStudio 里右键游戏 →「解锁顺序表」，会按游戏生成一份
-#       trophy_order_<TITLEID>.csv，改完直接「生成 PKG」，它就随包写进 /app0/trophy_order.csv，
-#       启动 Unlocker 时按这个顺序解锁。
+# Usage: right-click a game in PkgStudio → "Unlock Order" to generate
+#       trophy_order_<TITLEID>.csv for that game. Edit it and click "Build PKG"; it is included
+#       in the package as /app0/trophy_order.csv and used by the Unlocker at startup.
 #
-# 格式：一行一个     奖杯ID,延迟秒
-#   奖杯ID  —— 游戏内奖杯序号，从 0 开始
-#   延迟    —— 解锁这个奖杯之后，等多少【秒】再做下一个（0 = 不等）
-#   # 开头的行是注释，直接删掉某一行就等于跳过那个奖杯
+# Format: one entry per line: trophy ID,delay in seconds
+#   Trophy ID — in-game trophy index, starting at 0
+#   Delay     — seconds to wait after unlocking this trophy before the next (0 = no wait)
+#   Lines beginning with # are comments; delete a line to skip that trophy.
 #
-# 0 号通常是白金，提前解锁会出错，程序会自动把它挪到最末尾。
-# 整个文件全部注释掉 = 默认行为：除白金外全部解锁，无延迟。
+# Trophy 0 is usually Platinum; unlocking it early causes an error, so the program automatically moves it to the end.
+# If every line is commented out, the default is to unlock all except Platinum, with no delay.
 #
-# 中途退出（不是切到后台）会停在当前奖杯；下次启动会跳过已解锁的，
-# 从第一个未解锁的接着来。
+# Exiting midway (not switching to the background) stops at the current trophy. On the next
+# launch, already-unlocked trophies are skipped and unlocking resumes from the first locked one.
 
 1,2
 2,2
